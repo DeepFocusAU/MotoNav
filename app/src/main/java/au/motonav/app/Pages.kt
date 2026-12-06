@@ -325,6 +325,7 @@ fun SettingsPage(
     onRecording: (Boolean) -> Unit,
     offline: OfflineStatus,
     onOffline: () -> Unit,
+    onDownloadArea: () -> Unit,
     onImport: () -> Unit,
     version: String,
     onClose: () -> Unit,
@@ -338,7 +339,10 @@ fun SettingsPage(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     RadioButton(selected = layer == l, onClick = { onLayer(l) })
-                    Text(l.label, style = MaterialTheme.typography.bodyLarge)
+                    Column {
+                        Text(l.label, style = MaterialTheme.typography.bodyLarge)
+                        Text(l.note, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
 
@@ -383,14 +387,25 @@ fun SettingsPage(
 
             Section("Offline maps")
             Row(
+                Modifier.fillMaxWidth().clickable(onClick = onDownloadArea).padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Download maps", style = MaterialTheme.typography.bodyLarge)
+                    Text("Pick an area on the map and save it at full detail for no-signal riding.", style = MaterialTheme.typography.bodySmall)
+                }
+                Icon(Icons.Filled.Add, contentDescription = null)
+            }
+            Row(
                 Modifier.fillMaxWidth().clickable(onClick = onOffline).padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("NSW Topo on this phone", style = MaterialTheme.typography.bodyLarge)
+                    Text("Saved maps", style = MaterialTheme.typography.bodyLarge)
                     Text(
                         "%,d tiles, %.0f MB".format(offline.savedTiles, offline.savedBytes / 1e6) +
-                            if (offline.queued > 0) " · %,d to go".format(offline.queued) else " · up to date",
+                            (if (offline.areas.isNotEmpty()) " · ${offline.areas.size} areas" else "") +
+                            if (offline.queued > 0) " · %,d to go".format(offline.queued) else "",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -466,7 +481,7 @@ fun SearchPage(
                     !online -> "Offline: searching your own waypoints and tracks only."
                     busy -> "Searching…"
                     error != null -> error!!
-                    else -> "Searches your waypoints and tracks, and OpenStreetMap places in NSW and Victoria."
+                    else -> "Searches your waypoints and tracks, and OpenStreetMap places across Australia."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(horizontal = 16.dp),

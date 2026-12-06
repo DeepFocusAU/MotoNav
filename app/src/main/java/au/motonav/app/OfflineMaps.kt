@@ -34,22 +34,35 @@ data class OfflineStatus(
     val savedTiles: Int = 0,
     val savedBytes: Long = 0,
     val current: String = "",
+    val areas: List<OfflineArea> = emptyList(),
+)
+
+/** An area the user chose to download in full. [doneTiles] counts tiles already saved. */
+data class OfflineArea(
+    val name: String,
+    val layer: BaseLayer,
+    val west: Double, val south: Double, val east: Double, val north: Double,
+    val tiles: Int,
+    val doneTiles: Int = 0,
 )
 
 /**
- * Downloads NSW Topo tiles in the background, with no prompts: the area you look at, and a
- * corridor along visible GPX tracks and the active route. Tiles go into MapLibre's tile cache
- * under their normal URLs with a one-year expiry, so the map shows them with no signal.
+ * Offline maps. Every tile you view is kept in MapLibre's cache (up to 4 GB) and used again with no
+ * signal; anything not saved is fetched live. On top of that, for layers whose providers allow bulk
+ * downloads, this:
+ * - downloads in the background with no prompts: the area you look at, and a corridor along visible
+ *   tracks and the active route;
+ * - downloads whole areas the user picks (Settings > Download maps), at the layer's full resolution.
+ * Tiles go into the cache under their normal URLs with a one-year expiry.
  */
 class OfflineMaps(private val ctx: Context) {
     private val om = OfflineManager.getInstance(ctx)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val doneFile = File(ctx.filesDir, "offline-tiles.txt")
     private val done: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
-    private val queue = ConcurrentLinkedDeque<Pair<String, String>>()  // tile key, label
+    private val queue = ConcurrentLinkedDeque<Pair<String, String>>()  // tile key (LAYER/z/x/y), label
     private val queuedKeys: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
     private var worker: Job? = null
-    private val layer = BaseLayer.NSW_TOPO
     private val prefs = ctx.getSharedPreferences("motonav", Context.MODE_PRIVATE)
 
     private val _status = MutableStateFlow(OfflineStatus())
@@ -69,7 +82,12 @@ class OfflineMaps(private val ctx: Context) {
             override fun onError(message: String) = Unit
         })
         scope.launch {
-            if (doneFile.exists()) doneFile.forEachLine { l -> if (l.isNotBlank()) done += l.substringBefore(' ') }
+            // Older builds saved NSW Topo keys as z/x/y.
+            if (doneFile.exists()) doneFile.forEachLine { l ->
+                val k = l.substringBefore(' ').trim()
+                if (k.isNotBlank()) done += if (k[0].isDigit()) "NSW_TOPO/$k" else k
+            }
+            areas = loadAreas()
             savedBytes = prefs.getLong("offline_bytes", 0)
             publish()
         }
@@ -79,38 +97,91 @@ class OfflineMaps(private val ctx: Context) {
     private var sessionDone = 0
     private var current = ""
 
-    /** The area on screen, zoom 8 to 15, if it is a sensible size. */
-    fun enqueueView(b: LatLngBounds) {
-        if (estimate(b) > MAX_VIEW_TILES) return
-        for (z in MIN_ZOOM..MAX_ZOOM) {
-            val x0 = lonToX(b.longitudeWest, z); val x1 = lonToX(b.longitudeEast, z)
-            val y0 = latToY(b.latitudeNorth, z); val y1 = latToY(b.latitudeSouth, z)
-            for (x in x0..x1) for (y in y0..y1) add("$z/$x/$y", "map view")
-        }
+    private var areas: List<OfflineArea> = emptyList()
+
+    /** The area on screen, zoom 8 to 15 (or the layer's limit), if it is a sensible size. */
+    fun enqueueView(b: LatLngBounds, layer: BaseLayer) {
+        if (!layer.bulkOk) return
+        val top = minOf(MAX_ZOOM, layer.maxZoom)
+        if (estimate(b, MIN_ZOOM, top) > MAX_VIEW_TILES) return
+        for (z in MIN_ZOOM..top) eachTile(b, z) { x, y -> add(layer, z, x, y, "map view") }
         kick()
     }
 
     /** A corridor along a track: the tile under each point plus its neighbours, zoom 10 to 15. */
-    fun enqueueTrack(points: List<GpxPoint>, label: String) {
-        if (points.isEmpty()) return
-        for (z in 10..MAX_ZOOM) {
-            val keys = LinkedHashSet<String>()
-            points.forEach { p ->
+    fun enqueueTrack(points: List<GpxPoint>, label: String, layer: BaseLayer) {
+        if (points.isEmpty() || !layer.bulkOk) return
+        for (z in 10..minOf(MAX_ZOOM, layer.maxZoom)) {
+            val keys = LinkedHashSet<Pair<Int, Int>>()
+            points.filter { layer.covers(it.lat, it.lon) }.forEach { p ->
                 val x = lonToX(p.lon, z); val y = latToY(p.lat, z)
                 val r = if (z >= 14) 1 else 0
-                for (dx in -r..r) for (dy in -r..r) keys += "$z/${x + dx}/${y + dy}"
+                for (dx in -r..r) for (dy in -r..r) keys += (x + dx) to (y + dy)
             }
-            keys.forEach { add(it, label) }
+            keys.forEach { (x, y) -> add(layer, z, x, y, label) }
         }
         kick()
     }
 
-    private fun add(key: String, label: String) {
+    /** Download a whole area at full resolution (zoom 6 up to the layer's most detailed zoom). */
+    fun downloadArea(b: LatLngBounds, layer: BaseLayer, name: String): Boolean {
+        if (!layer.bulkOk) return false
+        val n = estimateArea(b, layer)
+        if (n > MAX_AREA_TILES) return false
+        val area = OfflineArea(name, layer, b.longitudeWest, b.latitudeSouth, b.longitudeEast, b.latitudeNorth, n.toInt())
+        areas = listOf(area) + areas
+        saveAreas()
+        for (z in AREA_MIN_ZOOM..layer.maxZoom) eachTile(b, z) { x, y -> add(layer, z, x, y, name) }
+        kick()
+        return true
+    }
+
+    fun estimateArea(b: LatLngBounds, layer: BaseLayer): Long = estimate(b, AREA_MIN_ZOOM, layer.maxZoom)
+
+    fun deleteArea(a: OfflineArea) {
+        areas = areas.filter { it != a && !(it.name == a.name && it.west == a.west && it.north == a.north) }
+        saveAreas()
+        publish()
+    }
+
+    private fun eachTile(b: LatLngBounds, z: Int, f: (Int, Int) -> Unit) {
+        val x0 = lonToX(b.longitudeWest, z); val x1 = lonToX(b.longitudeEast, z)
+        val y0 = latToY(b.latitudeNorth, z); val y1 = latToY(b.latitudeSouth, z)
+        for (x in x0..x1) for (y in y0..y1) f(x, y)
+    }
+
+    private fun areaDone(a: OfflineArea): Int {
+        var n = 0
+        val b = LatLngBounds.from(a.north, a.east, a.south, a.west)
+        for (z in AREA_MIN_ZOOM..a.layer.maxZoom) eachTile(b, z) { x, y -> if ("${a.layer.name}/$z/$x/$y" in done) n++ }
+        return n
+    }
+
+    private fun loadAreas(): List<OfflineArea> = runCatching {
+        val arr = org.json.JSONArray(prefs.getString("offline_areas", "[]"))
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.getJSONObject(i)
+            val layer = BaseLayer.entries.firstOrNull { it.name == o.getString("layer") } ?: return@mapNotNull null
+            OfflineArea(o.getString("name"), layer, o.getDouble("w"), o.getDouble("s"), o.getDouble("e"), o.getDouble("n"), o.getInt("tiles"))
+        }
+    }.getOrDefault(emptyList())
+
+    private fun saveAreas() {
+        val arr = org.json.JSONArray()
+        areas.forEach { a ->
+            arr.put(org.json.JSONObject().put("name", a.name).put("layer", a.layer.name)
+                .put("w", a.west).put("s", a.south).put("e", a.east).put("n", a.north).put("tiles", a.tiles))
+        }
+        prefs.edit().putString("offline_areas", arr.toString()).apply()
+    }
+
+    private fun add(layer: BaseLayer, z: Int, x: Int, y: Int, label: String) {
+        val key = "${layer.name}/$z/$x/$y"
         if (key in done || !queuedKeys.add(key)) return
         queue.add(key to label)
     }
 
-    fun estimate(b: LatLngBounds): Long = (MIN_ZOOM..MAX_ZOOM).sumOf { z ->
+    private fun estimate(b: LatLngBounds, minZ: Int, maxZ: Int): Long = (minZ..maxZ).sumOf { z ->
         (lonToX(b.longitudeEast, z) - lonToX(b.longitudeWest, z) + 1).toLong() *
             (latToY(b.latitudeSouth, z) - latToY(b.latitudeNorth, z) + 1).toLong()
     }
@@ -135,7 +206,8 @@ class OfflineMaps(private val ctx: Context) {
                 val jobs = batch.map { (key, label) ->
                     launch {
                         current = label
-                        val (z, x, y) = key.split('/')
+                        val (ln, z, x, y) = key.split('/')
+                        val layer = BaseLayer.valueOf(ln)
                         val url = layer.tileUrl.replace("{z}", z).replace("{x}", x).replace("{y}", y)
                         val data = fetch(url)
                         if (data != null) {
@@ -160,8 +232,17 @@ class OfflineMaps(private val ctx: Context) {
         }
     }
 
+    private var lastAreaCount = 0L
+
     private fun publish() {
+        // Recount area progress now and then (it walks every tile key of each area).
+        val now = System.currentTimeMillis()
+        val withProgress = if (now - lastAreaCount > 3000 || queue.isEmpty()) {
+            lastAreaCount = now
+            areas.map { it.copy(doneTiles = areaDone(it)) }.also { areas = it }
+        } else areas
         _status.value = OfflineStatus(
+            areas = withProgress,
             active = worker?.isActive == true && queue.isNotEmpty() && canDownloadQuiet(),
             paused = paused,
             waitingForWifi = queue.isNotEmpty() && !paused && !canDownloadQuiet(),
@@ -208,6 +289,10 @@ class OfflineMaps(private val ctx: Context) {
         const val MIN_ZOOM = 8
         const val MAX_ZOOM = 15
         const val MAX_VIEW_TILES = 20_000L
+        const val AREA_MIN_ZOOM = 6
+        /** About 2.5 to 5 GB at typical topo tile sizes. */
+        const val MAX_AREA_TILES = 150_000L
+        const val AVG_TILE_BYTES = 25_000L
         const val CACHE_BYTES = 4L * 1024 * 1024 * 1024
 
         private fun lonToX(lon: Double, z: Int) = floor((lon + 180) / 360 * 2.0.pow(z)).toInt()

@@ -72,6 +72,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.geojson.Point
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.offset
@@ -133,6 +136,9 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     var measureB by remember { mutableStateOf<LatLng?>(null) }
     var camTick by remember { mutableStateOf(0) }
     var showSearch by remember { mutableStateOf(false) }
+    // Download maps: pick an area inside a frame on the map.
+    var pickingArea by remember { mutableStateOf(false) }
+    var areaFrame by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
 
     // Simulator: ride along a GPX track instead of using the real GPS.
     var simMode by remember { mutableStateOf(false) }
@@ -385,9 +391,9 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
 
     // Background topo download: a corridor along the visible tracks and the active route.
     LaunchedEffect(gpx, activeRoute, layer) {
-        if (layer != BaseLayer.NSW_TOPO) return@LaunchedEffect
-        gpx?.tracks?.forEach { offline.enqueueTrack(it.points, it.name) }
-        activeRoute?.let { offline.enqueueTrack(it.points, "Route") }
+        if (!layer.bulkOk) return@LaunchedEffect
+        gpx?.tracks?.forEach { offline.enqueueTrack(it.points, it.name, layer) }
+        activeRoute?.let { offline.enqueueTrack(it.points, "Route", layer) }
     }
 
     // Live GPS for the dashboard (the map dot has its own engine).
@@ -552,8 +558,8 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                         m.addOnCameraIdleListener {
                             bearing = m.cameraPosition.bearing
                             metersPerPixel = m.projection.getMetersPerPixelAtLatitude(m.cameraPosition.target?.latitude ?: 0.0)
-                            if (currentLayer.value == BaseLayer.NSW_TOPO && m.cameraPosition.zoom >= 9) {
-                                offline.enqueueView(m.projection.visibleRegion.latLngBounds)
+                            if (currentLayer.value.bulkOk && m.cameraPosition.zoom >= 9) {
+                                offline.enqueueView(m.projection.visibleRegion.latLngBounds, currentLayer.value)
                             }
                         }
                         map = m
@@ -564,7 +570,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         )
 
         // My tracks, bottom left. Hidden while a bottom card is up.
-        val cardShowing = place != null || (activeRoute != null && !navMode) || measuring
+        val cardShowing = place != null || (activeRoute != null && !navMode) || measuring || pickingArea
         if (!cardShowing) Surface(
             onClick = { showLibrary = true },
             modifier = Modifier
@@ -837,9 +843,10 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            "NSW Topo downloads by itself in the background: the area you look at, " +
-                                "and a corridor along your visible tracks and route.",
-                            style = MaterialTheme.typography.bodyMedium,
+                            "Every map you view is kept for use with no signal, and anything not saved loads live. " +
+                                "Topo layers that allow it (Australia, NSW, QLD, Tas) also download by themselves: " +
+                                "the area you look at and a strip along your tracks and route.",
+                            style = MaterialTheme.typography.bodySmall,
                         )
                         Text(
                             when {
@@ -855,6 +862,23 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                             Checkbox(checked = offlineWifiOnly, onCheckedChange = { offlineWifiOnly = it; offline.wifiOnly = it })
                             Text("Only download on Wi-Fi")
                         }
+                        if (st.areas.isNotEmpty()) {
+                            Text("Downloaded areas", style = MaterialTheme.typography.titleSmall)
+                            st.areas.forEach { a ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(a.name, fontWeight = FontWeight.Bold, maxLines = 1)
+                                        Text(
+                                            a.layer.label + " · " + if (a.doneTiles >= a.tiles) "ready offline"
+                                            else "%d%%".format((100L * a.doneTiles / maxOf(1, a.tiles)).toInt()),
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                    TextButton(onClick = { offline.deleteArea(a) }) { Text("Remove") }
+                                }
+                            }
+                        }
+                        Button(onClick = { showOffline = false; showSettings = false; pickingArea = true }) { Text("Download an area…") }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { offline.paused = !st.paused }) { Text(if (st.paused) "Resume" else "Pause") }
                             OutlinedButton(onClick = { offline.clearSaved() }) { Text("Clear saved") }
@@ -1115,6 +1139,78 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             )
         }
 
+        // Download maps: a frame on the map; pan and zoom until it covers the area, pick a layer, download.
+        if (pickingArea) {
+            val m = map
+            val tick = camTick
+            check(tick >= 0)
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .padding(start = 24.dp, end = 24.dp, top = 72.dp, bottom = 250.dp)
+                    .border(3.dp, Color(0xFFFF6D00), RoundedCornerShape(4.dp))
+                    .onGloballyPositioned { areaFrame = it.boundsInRoot() },
+            )
+            Surface(
+                Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 16.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = Color.White.copy(alpha = 0.9f),
+                contentColor = Color.Black,
+            ) {
+                Text("Move the map so the frame covers the area", modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    style = MaterialTheme.typography.labelLarge)
+            }
+            val frame = areaFrame
+            val bounds = if (m != null && frame != null) {
+                val nw = m.projection.fromScreenLocation(PointF(frame.left, frame.top))
+                val se = m.projection.fromScreenLocation(PointF(frame.right, frame.bottom))
+                org.maplibre.android.geometry.LatLngBounds.from(nw.latitude, se.longitude, se.latitude, nw.longitude)
+            } else null
+            val centre = m?.cameraPosition?.target
+            val choices = BaseLayer.entries.filter { it.bulkOk && (centre == null || it.covers(centre.latitude, centre.longitude)) }
+            var areaLayer by remember { mutableStateOf<BaseLayer?>(null) }
+            val chosen = areaLayer?.takeIf { it in choices } ?: choices.firstOrNull { it == layer } ?: choices.firstOrNull()
+            Card(
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp).fillMaxWidth(),
+                elevation = androidx.compose.material3.CardDefaults.cardElevation(6.dp),
+            ) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Download maps", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    choices.forEach { l ->
+                        Row(Modifier.fillMaxWidth().clickable { areaLayer = l }, verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.material3.RadioButton(selected = chosen == l, onClick = { areaLayer = l })
+                            Text(l.label, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    val n = if (bounds != null && chosen != null) offline.estimateArea(bounds, chosen) else 0L
+                    val tooBig = n > OfflineMaps.MAX_AREA_TILES
+                    Text(
+                        when {
+                            chosen == null -> "No downloadable topo here. The map you view is still kept for offline use."
+                            tooBig -> "Too big: %,d tiles. Zoom in to a smaller area.".format(n)
+                            else -> "Full detail to zoom ${chosen.maxZoom}: %,d tiles, about %,d MB.".format(n, n * OfflineMaps.AVG_TILE_BYTES / 1_000_000)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (tooBig) Color(0xFFD32F2F) else Color.Unspecified,
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { pickingArea = false }) { Text("Cancel") }
+                        Button(
+                            enabled = bounds != null && chosen != null && !tooBig && n > 0,
+                            onClick = {
+                                val c = bounds!!.center
+                                val name = "Area near %.2f, %.2f (%s)".format(c.latitude, c.longitude, chosen!!.label.substringBefore(" ("))
+                                offline.downloadArea(bounds, chosen, name)
+                                pickingArea = false
+                                Toast.makeText(context, "Downloading. Tap the ⬇ badge for progress.", Toast.LENGTH_LONG).show()
+                            },
+                        ) { Text("Download") }
+                    }
+                }
+            }
+        }
+
         // Measure: line between the two points, draggable handles, and the distance on a card.
         if (measuring) {
             val m = map
@@ -1243,6 +1339,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 onRecording = { setRecording(it) },
                 offline = offlineStatus,
                 onOffline = { showOffline = true },
+                onDownloadArea = { showSettings = false; pickingArea = true },
                 onImport = { openGpx.launch(gpxTypes) },
                 version = BuildConfig.VERSION_NAME,
                 onClose = { showSettings = false },

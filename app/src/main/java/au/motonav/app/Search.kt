@@ -22,12 +22,12 @@ data class SearchResult(
 /**
  * Place search.
  * - Offline: your waypoints and track names.
- * - Online (when connected): Photon, an open search engine over OpenStreetMap data, limited to NSW and
- *   Victoria. Only the typed text is sent: no location or account details.
+ * - Online (when connected): Photon, an open search engine over OpenStreetMap data, limited to
+ *   Australia. Only the typed text is sent: no location or account details.
  */
 object PlaceSearch {
-    /** NSW + Victoria (west, south, east, north). */
-    private const val BBOX = "140.9,-39.3,153.7,-28.1"
+    /** Australia (west, south, east, north). */
+    private const val BBOX = "112.9,-43.7,153.7,-9.1"
 
     fun local(query: String, items: List<LibraryItem>): List<SearchResult> {
         val q = query.trim().lowercase()
