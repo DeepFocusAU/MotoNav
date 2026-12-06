@@ -1,7 +1,5 @@
 package au.motonav.app
 
-import android.content.Context
-import android.net.Uri
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
@@ -18,7 +16,6 @@ import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
-import java.io.File
 
 const val GPX_WAYPOINT_LAYER = "gpx-wpt-circles"
 
@@ -93,26 +90,6 @@ fun MapLibreMap.zoomTo(gpx: GpxData) {
     val b = LatLngBounds.Builder()
     pts.forEach { b.include(LatLng(it.lat, it.lon)) }
     animateCamera(CameraUpdateFactory.newLatLngBounds(b.build(), 120))
-}
-
-/** Keeps the last imported GPX so it is still on the map after a restart. */
-object GpxStore {
-    private fun file(ctx: Context) = File(ctx.filesDir, "last.gpx")
-
-    fun import(ctx: Context, uri: Uri): GpxData {
-        val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: error("Can't open that file")
-        val gpx = GpxParser.parse(bytes.inputStream())
-        if (gpx.tracks.isEmpty() && gpx.waypoints.isEmpty()) error("No tracks or waypoints in that file")
-        file(ctx).writeBytes(bytes)
-        return gpx
-    }
-
-    fun load(ctx: Context): GpxData? = runCatching {
-        file(ctx).takeIf { it.exists() }?.inputStream()?.use { GpxParser.parse(it) }
-    }.getOrNull()
-
-    fun clear(ctx: Context) { file(ctx).delete() }
 }
 
 /** Draws the ride being recorded as a red line. */

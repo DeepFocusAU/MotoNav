@@ -17,6 +17,8 @@ import java.util.TimeZone
 
 data class RecPoint(val lat: Double, val lon: Double, val ele: Double?, val timeMs: Long)
 
+data class SavedRide(val location: String, val name: String, val gpx: String)
+
 data class RecState(
     val recording: Boolean = false,
     val points: List<RecPoint> = emptyList(),
@@ -51,14 +53,14 @@ object Recorder {
         _state.value = s.copy(points = s.points + p, distanceM = s.distanceM + step)
     }
 
-    /** Stops recording and saves the track. Returns where it was saved, or null if empty. */
-    fun stop(ctx: Context): String? {
+    /** Stops recording and saves the track. Returns what was saved, or null if empty. */
+    fun stop(ctx: Context): SavedRide? {
         val s = _state.value
         _state.value = s.copy(recording = false)
         if (s.points.size < 2) return null
         val name = "MotoNav " + SimpleDateFormat("yyyy-MM-dd HHmm", Locale.US).format(Date(s.startMs))
         val xml = toGpx(name, s.points)
-        return save(ctx, "$name.gpx".replace(' ', '_'), xml)
+        return SavedRide(save(ctx, "$name.gpx".replace(' ', '_'), xml), name, xml)
     }
 
     fun clear() { _state.value = RecState() }

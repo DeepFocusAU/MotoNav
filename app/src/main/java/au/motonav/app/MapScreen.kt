@@ -20,6 +20,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -35,6 +38,8 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
@@ -83,9 +88,12 @@ data class WaypointInfo(val name: String, val desc: String)
 fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     val context = LocalContext.current
     var layer by remember { mutableStateOf(BaseLayer.NSW_TOPO) }
-    var gpx by remember { mutableStateOf(GpxStore.load(context)) }
+    val library = remember { Library(context) }
+    var items by remember { mutableStateOf(library.load()) }
+    val gpx = remember(items) { items.visibleGpx() }
+    var showLibrary by remember { mutableStateOf(false) }
+    var zoomTarget by remember { mutableStateOf<GpxData?>(null) }
     var selectedWpt by remember { mutableStateOf<WaypointInfo?>(null) }
-    var zoomToGpx by remember { mutableStateOf(false) }
 
     // Simulator: ride along a GPX track instead of using the real GPS.
     var simMode by remember { mutableStateOf(false) }
@@ -108,16 +116,17 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     val rec by Recorder.state.collectAsState()
 
     fun importGpx(uri: Uri) {
-        runCatching { GpxStore.import(context, uri) }
+        runCatching { library.importUri(uri, items) }
             .onSuccess {
-                gpx = it
+                items = it
+                val added = it.first().data
                 simTrackIndex = 0
                 simRunning = false
                 selectedWpt = null
-                zoomToGpx = true
+                zoomTarget = added
                 Toast.makeText(
                     context,
-                    "Loaded ${it.tracks.size} tracks, ${it.waypoints.size} waypoints",
+                    "Loaded ${added.tracks.size} tracks, ${added.waypoints.size} waypoints",
                     Toast.LENGTH_SHORT,
                 ).show()
             }
@@ -162,17 +171,16 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     // Draw the GPX on top of whichever base layer is showing.
     LaunchedEffect(style, gpx) {
         val s = style ?: return@LaunchedEffect
-        gpx?.let { s.showGpx(it) }
+        s.showGpx(gpx ?: GpxData("", emptyList(), emptyList()))
     }
-    LaunchedEffect(map, style, zoomToGpx) {
+    LaunchedEffect(map, style, zoomTarget) {
         val m = map ?: return@LaunchedEffect
-        if (zoomToGpx && style != null) {
-            gpx?.let {
-                // Stop following the GPS so the camera stays on the trip.
-                if (m.locationComponent.isLocationComponentActivated) m.locationComponent.cameraMode = CameraMode.NONE
-                m.zoomTo(it)
-            }
-            zoomToGpx = false
+        val target = zoomTarget ?: return@LaunchedEffect
+        if (style != null) {
+            // Stop following the GPS so the camera stays on the trip.
+            if (m.locationComponent.isLocationComponentActivated) m.locationComponent.cameraMode = CameraMode.NONE
+            m.zoomTo(target)
+            zoomTarget = null
         }
     }
 
@@ -332,12 +340,12 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
 
         // Open a GPX file, bottom left.
         ExtendedFloatingActionButton(
-            onClick = { openGpx.launch(arrayOf("*/*")) },
+            onClick = { if (items.isEmpty()) openGpx.launch(arrayOf("*/*")) else showLibrary = true },
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()
                 .padding(20.dp),
-            text = { Text(if (gpx == null) "Open GPX" else "GPX", style = MaterialTheme.typography.titleMedium) },
+            text = { Text(if (items.isEmpty()) "Open GPX" else "My tracks", style = MaterialTheme.typography.titleMedium) },
             icon = {},
         )
 
@@ -388,9 +396,13 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 if (rec.recording) {
                     RecordingService.stop(context)
                     val saved = Recorder.stop(context)
+                    saved?.let { r ->
+                        runCatching { items = library.addBytes(r.gpx.toByteArray(), r.name, items) }
+                    }
+                    Recorder.clear()
                     Toast.makeText(
                         context,
-                        saved?.let { "Ride saved to $it" } ?: "Nothing recorded",
+                        saved?.let { "Ride saved to ${it.location} and My tracks" } ?: "Nothing recorded",
                         Toast.LENGTH_LONG,
                     ).show()
                 } else {
@@ -497,6 +509,50 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     }
                 }
             }
+        }
+
+        if (showLibrary) {
+            AlertDialog(
+                onDismissRequest = { showLibrary = false },
+                title = { Text("My tracks") },
+                text = {
+                    LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                        items(items, key = { it.id }) { item ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = item.visible,
+                                    onCheckedChange = { v ->
+                                        items = library.setVisible(items, item.id, v)
+                                        simTrackIndex = 0
+                                        simRunning = false
+                                    },
+                                )
+                                Column(
+                                    Modifier
+                                        .weight(1f)
+                                        .clickable { zoomTarget = item.data; showLibrary = false },
+                                ) {
+                                    Text(item.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 2)
+                                    Text(
+                                        "${item.data.tracks.size} tracks · ${item.data.waypoints.size} waypoints · %.0f km".format(item.lengthKm),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                TextButton(onClick = {
+                                    items = library.delete(items, item.id)
+                                    simTrackIndex = 0
+                                    simRunning = false
+                                }) { Text("Delete") }
+                            }
+                            HorizontalDivider()
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showLibrary = false; openGpx.launch(arrayOf("*/*")) }) { Text("Import GPX") }
+                },
+                dismissButton = { TextButton(onClick = { showLibrary = false }) { Text("Close") } },
+            )
         }
 
         if (showTrackPicker) {
