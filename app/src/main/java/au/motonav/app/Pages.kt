@@ -36,6 +36,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -84,26 +86,37 @@ fun FullScreenPage(
 }
 
 private enum class LibrarySort(val label: String) { NEWEST("Newest"), NAME("Name"), LONGEST("Longest") }
+private enum class LibraryTab(val label: String) { TRACKS("Tracks"), ROUTES("Routes"), WAYPOINTS("Waypoints") }
 
-/** My tracks: every imported and recorded GPX, Gaia "Saved" style. */
+/** One waypoint in My waypoints: where it lives, and the waypoint itself. */
+data class WaypointRef(val item: LibraryItem, val index: Int, val wpt: GpxWaypoint) {
+    val visible get() = item.visible && index !in item.hiddenWpts
+    val editable get() = item.kind == ItemKind.PLACES
+}
+
+/** My tracks: tracks, routes and waypoints, Gaia "Saved" style. */
 @Composable
 fun LibraryPage(
     items: List<LibraryItem>,
+    here: GpxPoint?,
     onClose: () -> Unit,
     onImport: () -> Unit,
     onToggle: (LibraryItem, Boolean) -> Unit,
     onZoom: (LibraryItem) -> Unit,
     onRename: (LibraryItem, String) -> Unit,
     onDelete: (LibraryItem) -> Unit,
+    onNavigate: (LibraryItem) -> Unit,
+    onWptToggle: (WaypointRef, Boolean) -> Unit,
+    onWptZoom: (GpxWaypoint) -> Unit,
+    onWptRename: (WaypointRef, String) -> Unit,
+    onWptDelete: (WaypointRef) -> Unit,
 ) {
+    var tab by remember { mutableStateOf(LibraryTab.TRACKS) }
     var sort by remember { mutableStateOf(LibrarySort.NEWEST) }
     var renaming by remember { mutableStateOf<LibraryItem?>(null) }
     var deleting by remember { mutableStateOf<LibraryItem?>(null) }
-    val sorted = when (sort) {
-        LibrarySort.NEWEST -> items.sortedByDescending { it.addedMs }
-        LibrarySort.NAME -> items.sortedBy { it.name.lowercase() }
-        LibrarySort.LONGEST -> items.sortedByDescending { it.lengthKm }
-    }
+    var renamingWpt by remember { mutableStateOf<WaypointRef?>(null) }
+    var deletingWpt by remember { mutableStateOf<WaypointRef?>(null) }
     val date = remember { SimpleDateFormat("d MMM yyyy", Locale.getDefault()) }
 
     FullScreenPage(
@@ -118,84 +131,159 @@ fun LibraryPage(
         },
     ) {
         Column {
-            Row(
-                Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                LibrarySort.entries.forEach { s ->
-                    FilterChip(selected = sort == s, onClick = { sort = s }, label = { Text(s.label) })
+            TabRow(selectedTabIndex = tab.ordinal) {
+                LibraryTab.entries.forEach { t ->
+                    Tab(selected = tab == t, onClick = { tab = t }, text = { Text(t.label) })
                 }
             }
-            if (items.isEmpty()) {
-                Column(
-                    Modifier.fillMaxWidth().padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text("No tracks yet", style = MaterialTheme.typography.titleMedium)
+            when (tab) {
+                LibraryTab.TRACKS, LibraryTab.ROUTES -> {
+                    val isRoutes = tab == LibraryTab.ROUTES
                     Text(
-                        "Import GPX files from your phone (Downloads, Drive, email attachments), " +
-                            "or tap REC on the map to record a ride.",
-                        style = MaterialTheme.typography.bodyMedium,
+                        if (isRoutes) "A route is a planned path between points. MotoNav works it out on the roads and tracks, and Nav follows it turn by turn. Save one from the route preview."
+                        else "A track is a breadcrumb of where someone actually rode: imported from a GPX file, or recorded by MotoNav when Track history is on.",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
-                    Button(onClick = onImport) { Text("Import GPX from phone") }
-                }
-            }
-            LazyColumn {
-                items(sorted, key = { it.id }) { item ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { onZoom(item) }.padding(end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(checked = item.visible, onCheckedChange = { onToggle(item, it) })
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                item.name,
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            val kind = if (item.name.startsWith("MotoNav ")) "Recorded" else "Imported"
-                            Text(
-                                "$kind ${date.format(Date(item.addedMs))} · %.0f km · ${item.data.tracks.size} tracks · ${item.data.waypoints.size} wpts"
-                                    .format(item.lengthKm),
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 2,
-                            )
+                    Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LibrarySort.entries.forEach { s ->
+                            FilterChip(selected = sort == s, onClick = { sort = s }, label = { Text(s.label) })
                         }
-                        IconButton(onClick = { onZoom(item) }) { Icon(Icons.Filled.Place, contentDescription = "Show on map") }
-                        IconButton(onClick = { renaming = item }) { Icon(Icons.Filled.Edit, contentDescription = "Rename") }
-                        IconButton(onClick = { deleting = item }) { Icon(Icons.Filled.Delete, contentDescription = "Delete") }
                     }
-                    HorizontalDivider()
+                    val list = items.filter { if (isRoutes) it.kind == ItemKind.ROUTE else it.kind == ItemKind.TRACK || it.kind == ItemKind.RECORDED }
+                        .let { l ->
+                            when (sort) {
+                                LibrarySort.NEWEST -> l.sortedByDescending { it.addedMs }
+                                LibrarySort.NAME -> l.sortedBy { it.name.lowercase() }
+                                LibrarySort.LONGEST -> l.sortedByDescending { it.lengthKm }
+                            }
+                        }
+                    if (list.isEmpty()) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(if (isRoutes) "No saved routes yet" else "No tracks yet", style = MaterialTheme.typography.titleMedium)
+                            if (!isRoutes) Button(onClick = onImport) { Text("Import GPX from phone") }
+                        }
+                    }
+                    LazyColumn {
+                        items(list, key = { it.id }) { item ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable { onZoom(item) }.padding(start = 4.dp, end = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconButton(onClick = { onToggle(item, !item.visible) }) {
+                                    EyeGlyph(item.visible, MaterialTheme.colorScheme.onSurface)
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text(item.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold,
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    val kind = when (item.kind) {
+                                        ItemKind.RECORDED -> "Recorded"
+                                        ItemKind.ROUTE -> "Route" + (item.profile?.let { p -> " · " + p.lowercase().replaceFirstChar { it.uppercase() } } ?: "")
+                                        else -> "Imported"
+                                    }
+                                    Text(
+                                        "$kind · ${date.format(Date(item.addedMs))} · %.0f km".format(item.lengthKm) +
+                                            if (item.data.waypoints.isNotEmpty()) " · ${item.data.waypoints.size} wpts" else "",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 2,
+                                    )
+                                }
+                                if (isRoutes) TextButton(onClick = { onNavigate(item) }) { Text("Go") }
+                                IconButton(onClick = { renaming = item }) { Icon(Icons.Filled.Edit, contentDescription = "Rename") }
+                                IconButton(onClick = { deleting = item }) { Icon(Icons.Filled.Delete, contentDescription = "Delete") }
+                            }
+                            HorizontalDivider()
+                        }
+                    }
+                }
+                LibraryTab.WAYPOINTS -> {
+                    val wpts = items.flatMap { item -> item.data.waypoints.mapIndexed { i, w -> WaypointRef(item, i, w) } }
+                        .sortedWith(compareByDescending<WaypointRef> { it.editable }.thenBy { it.item.name }.thenBy { it.wpt.name.lowercase() })
+                    Text(
+                        "Your own waypoints first (long-press your location or the map to add one), then waypoints from imported GPX files.",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                    if (wpts.isEmpty()) {
+                        Text("No waypoints yet", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(24.dp))
+                    }
+                    LazyColumn {
+                        items(wpts, key = { "${it.item.id}:${it.index}" }) { ref ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable { onWptZoom(ref.wpt) }.padding(start = 4.dp, end = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconButton(onClick = { onWptToggle(ref, !ref.visible) }) {
+                                    EyeGlyph(ref.visible, MaterialTheme.colorScheme.onSurface)
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text(ref.wpt.name.ifBlank { "Waypoint" }, style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val away = here?.let { " · %s away".format(formatKm(TrackSimulator.distanceM(it, ref.wpt.point))) } ?: ""
+                                    Text(
+                                        (if (ref.editable) "Mine" else ref.item.name) + away,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (ref.editable) {
+                                    IconButton(onClick = { renamingWpt = ref }) { Icon(Icons.Filled.Edit, contentDescription = "Rename") }
+                                    IconButton(onClick = { deletingWpt = ref }) { Icon(Icons.Filled.Delete, contentDescription = "Delete") }
+                                }
+                            }
+                            HorizontalDivider()
+                        }
+                    }
                 }
             }
         }
     }
 
     renaming?.let { item ->
-        var name by remember(item.id) { mutableStateOf(item.name) }
-        AlertDialog(
-            onDismissRequest = { renaming = null },
-            title = { Text("Rename") },
-            text = { OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true) },
-            confirmButton = {
-                TextButton(enabled = name.isNotBlank(), onClick = { onRename(item, name.trim()); renaming = null }) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Cancel") } },
-        )
+        NameDialog("Rename", item.name, onSave = { onRename(item, it); renaming = null }, onCancel = { renaming = null })
+    }
+    renamingWpt?.let { ref ->
+        NameDialog("Rename waypoint", ref.wpt.name, onSave = { onWptRename(ref, it); renamingWpt = null }, onCancel = { renamingWpt = null })
     }
     deleting?.let { item ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("Delete track?") },
+            title = { Text("Delete?") },
             text = { Text("\"${item.name}\" will be removed from MotoNav. Rides saved in Downloads/MotoNav stay there.") },
             confirmButton = { TextButton(onClick = { onDelete(item); deleting = null }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
         )
     }
+    deletingWpt?.let { ref ->
+        AlertDialog(
+            onDismissRequest = { deletingWpt = null },
+            title = { Text("Delete waypoint?") },
+            text = { Text("\"${ref.wpt.name}\" will be removed.") },
+            confirmButton = { TextButton(onClick = { onWptDelete(ref); deletingWpt = null }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { deletingWpt = null }) { Text("Cancel") } },
+        )
+    }
 }
+
+/** A small dialog with one name field. */
+@Composable
+fun NameDialog(title: String, initial: String, onSave: (String) -> Unit, onCancel: () -> Unit, confirm: String = "Save") {
+    var name by remember(initial) { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text(title) },
+        text = { OutlinedTextField(value = name, onValueChange = { name = it }, singleLine = true, label = { Text("Name") }) },
+        confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { onSave(name.trim()) }) { Text(confirm) } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
+    )
+}
+
+private fun formatKm(m: Double) = if (m < 1000) "%.0f m".format(m) else "%.1f km".format(m / 1000)
 
 /** Settings, in sections. */
 @Composable
@@ -251,16 +339,16 @@ fun SettingsPage(
                 Switch(checked = simEnabled, onCheckedChange = onSimEnabled)
             }
 
-            Section("Recording")
+            Section("Track history")
             Row(
                 Modifier.fillMaxWidth().clickable { onRecording(!recording) }.padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Record my track", style = MaterialTheme.typography.bodyLarge)
+                    Text("Save track history", style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        if (recording) "Recording: %.1f km. Turn off to save it to My tracks.".format(recordedKm)
-                        else "Keeps recording with the screen off",
+                        if (recording) "Recording where you ride: %.1f km so far. Turn off to save it to My tracks.".format(recordedKm)
+                        else "Records the track you actually ride, even with the screen off, and shows it on the map. Off: nothing is recorded or shown.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

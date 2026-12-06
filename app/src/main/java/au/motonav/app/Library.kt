@@ -5,7 +5,17 @@ import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.Locale
 import java.util.UUID
+
+/**
+ * What a library item is.
+ * - TRACK: a breadcrumb of where someone actually rode (imported GPX).
+ * - RECORDED: a track MotoNav recorded on this phone (track history).
+ * - ROUTE: a planned path between points, made by MotoNav's router, that Nav follows turn by turn.
+ * - PLACES: the user's saved waypoints.
+ */
+enum class ItemKind { TRACK, RECORDED, ROUTE, PLACES }
 
 data class LibraryItem(
     val id: String,
@@ -13,6 +23,11 @@ data class LibraryItem(
     val visible: Boolean,
     val addedMs: Long,
     val data: GpxData,
+    val kind: ItemKind = ItemKind.TRACK,
+    /** Indexes into data.waypoints that are hidden on the map. */
+    val hiddenWpts: Set<Int> = emptySet(),
+    /** For routes: the routing profile, so Nav can work the route out again. */
+    val profile: String? = null,
 ) {
     val lengthKm: Double
         get() = data.tracks.sumOf { t ->
@@ -20,7 +35,7 @@ data class LibraryItem(
         } / 1000
 }
 
-/** Saved GPX files (imported and recorded), each shown on the map or hidden. */
+/** Saved GPX files (imported, recorded, routes, places), each shown on the map or hidden. */
 class Library(private val ctx: Context) {
     private val dir = File(ctx.filesDir, "library").apply { mkdirs() }
     private val index = File(dir, "index.json")
@@ -34,7 +49,16 @@ class Library(private val ctx: Context) {
             val id = o.getString("id")
             val f = File(dir, "$id.gpx")
             val data = runCatching { f.inputStream().use { GpxParser.parse(it) } }.getOrNull() ?: return@mapNotNull null
-            LibraryItem(id, o.optString("name", data.name), o.optBoolean("visible", true), o.optLong("added"), data)
+            val name = o.optString("name", data.name)
+            val kind = o.optString("kind", "").let { k -> ItemKind.entries.firstOrNull { it.name == k } }
+                ?: when {
+                    id == PLACES_ID -> ItemKind.PLACES
+                    name.startsWith("MotoNav ") -> ItemKind.RECORDED
+                    else -> ItemKind.TRACK
+                }
+            val hidden = o.optJSONArray("hiddenWpts")?.let { a -> (0 until a.length()).map { a.getInt(it) }.toSet() } ?: emptySet()
+            LibraryItem(id, name, o.optBoolean("visible", true), o.optLong("added"), data, kind, hidden,
+                o.optString("profile", "").ifBlank { null })
         }
     }
 
@@ -43,36 +67,81 @@ class Library(private val ctx: Context) {
         return addBytes(bytes, fallbackName = uri.lastPathSegment?.substringAfterLast('/')?.removeSuffix(".gpx"), items = items)
     }
 
-    fun addBytes(bytes: ByteArray, fallbackName: String?, items: List<LibraryItem>): List<LibraryItem> {
+    fun addBytes(
+        bytes: ByteArray,
+        fallbackName: String?,
+        items: List<LibraryItem>,
+        kind: ItemKind = ItemKind.TRACK,
+    ): List<LibraryItem> {
         val data = GpxParser.parse(bytes.inputStream())
         if (data.tracks.isEmpty() && data.waypoints.isEmpty()) error("No tracks or waypoints in that file")
         val id = UUID.randomUUID().toString()
         File(dir, "$id.gpx").writeBytes(bytes)
         val name = data.name.ifBlank { fallbackName ?: data.tracks.firstOrNull()?.name ?: "GPX" }
-        return save(listOf(LibraryItem(id, name, true, System.currentTimeMillis(), data)) + items)
+        return save(listOf(LibraryItem(id, name, true, System.currentTimeMillis(), data, kind)) + items)
+    }
+
+    /** Saves a worked-out route so it can be shown again or navigated later. */
+    fun saveRoute(items: List<LibraryItem>, route: RouteResult, name: String): List<LibraryItem> {
+        val id = UUID.randomUUID().toString()
+        val track = GpxTrack(name, route.points)
+        File(dir, "$id.gpx").writeText(gpxXml(name, listOf(track), emptyList()))
+        val item = LibraryItem(id, name, true, System.currentTimeMillis(), GpxData(name, listOf(track), emptyList()),
+            ItemKind.ROUTE, profile = route.profile.name)
+        return save(listOf(item) + items)
     }
 
     fun setVisible(items: List<LibraryItem>, id: String, visible: Boolean) =
         save(items.map { if (it.id == id) it.copy(visible = visible) else it })
 
-    /** Adds a waypoint to the "Saved places" item, creating it the first time. */
+    fun setWaypointVisible(items: List<LibraryItem>, id: String, index: Int, visible: Boolean) =
+        save(items.map {
+            if (it.id != id) it
+            else it.copy(hiddenWpts = if (visible) it.hiddenWpts - index else it.hiddenWpts + index, visible = it.visible || visible)
+        })
+
+    /** Adds a waypoint to "My waypoints", creating it the first time. */
     fun addWaypoint(items: List<LibraryItem>, wpt: GpxWaypoint): List<LibraryItem> {
         val existing = items.firstOrNull { it.id == PLACES_ID }
-        val wpts = (existing?.data?.waypoints ?: emptyList()) + wpt
-        val xml = buildString {
-            append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gpx version=\"1.1\" creator=\"MotoNav\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
-            append("<metadata><name>Saved places</name></metadata>\n")
-            wpts.forEach { w ->
-                append("<wpt lat=\"%.6f\" lon=\"%.6f\"><name>%s</name>".format(java.util.Locale.US, w.point.lat, w.point.lon, esc(w.name)))
-                if (w.desc.isNotBlank()) append("<desc>${esc(w.desc)}</desc>")
-                append("</wpt>\n")
-            }
-            append("</gpx>\n")
-        }
-        File(dir, "$PLACES_ID.gpx").writeText(xml)
-        val data = GpxData("Saved places", emptyList(), wpts)
-        val item = existing?.copy(data = data, visible = true) ?: LibraryItem(PLACES_ID, "Saved places", true, System.currentTimeMillis(), data)
+        return writePlaces(items, (existing?.data?.waypoints ?: emptyList()) + wpt, existing?.hiddenWpts ?: emptySet())
+    }
+
+    fun renameWaypoint(items: List<LibraryItem>, index: Int, name: String): List<LibraryItem> {
+        val p = items.firstOrNull { it.id == PLACES_ID } ?: return items
+        val w = p.data.waypoints.toMutableList().also { it[index] = it[index].copy(name = name) }
+        return writePlaces(items, w, p.hiddenWpts)
+    }
+
+    fun deleteWaypoint(items: List<LibraryItem>, index: Int): List<LibraryItem> {
+        val p = items.firstOrNull { it.id == PLACES_ID } ?: return items
+        val w = p.data.waypoints.filterIndexed { i, _ -> i != index }
+        val hidden = p.hiddenWpts.filter { it != index }.map { if (it > index) it - 1 else it }.toSet()
+        return writePlaces(items, w, hidden)
+    }
+
+    private fun writePlaces(items: List<LibraryItem>, wpts: List<GpxWaypoint>, hidden: Set<Int>): List<LibraryItem> {
+        val existing = items.firstOrNull { it.id == PLACES_ID }
+        File(dir, "$PLACES_ID.gpx").writeText(gpxXml(PLACES_NAME, emptyList(), wpts))
+        val data = GpxData(PLACES_NAME, emptyList(), wpts)
+        val item = existing?.copy(data = data, hiddenWpts = hidden, name = PLACES_NAME)
+            ?: LibraryItem(PLACES_ID, PLACES_NAME, true, System.currentTimeMillis(), data, ItemKind.PLACES)
         return save(listOf(item) + items.filter { it.id != PLACES_ID })
+    }
+
+    private fun gpxXml(name: String, tracks: List<GpxTrack>, wpts: List<GpxWaypoint>) = buildString {
+        append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gpx version=\"1.1\" creator=\"MotoNav\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
+        append("<metadata><name>${esc(name)}</name></metadata>\n")
+        wpts.forEach { w ->
+            append("<wpt lat=\"%.6f\" lon=\"%.6f\"><name>%s</name>".format(Locale.US, w.point.lat, w.point.lon, esc(w.name)))
+            if (w.desc.isNotBlank()) append("<desc>${esc(w.desc)}</desc>")
+            append("</wpt>\n")
+        }
+        tracks.forEach { t ->
+            append("<trk><name>${esc(t.name)}</name><trkseg>\n")
+            t.points.forEach { p -> append("<trkpt lat=\"%.6f\" lon=\"%.6f\"/>\n".format(Locale.US, p.lat, p.lon)) }
+            append("</trkseg></trk>\n")
+        }
+        append("</gpx>\n")
     }
 
     private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -88,7 +157,11 @@ class Library(private val ctx: Context) {
     private fun save(items: List<LibraryItem>): List<LibraryItem> {
         val arr = JSONArray()
         items.forEach {
-            arr.put(JSONObject().put("id", it.id).put("name", it.name).put("visible", it.visible).put("added", it.addedMs))
+            val o = JSONObject().put("id", it.id).put("name", it.name).put("visible", it.visible)
+                .put("added", it.addedMs).put("kind", it.kind.name)
+                .put("hiddenWpts", JSONArray(it.hiddenWpts.sorted()))
+            it.profile?.let { p -> o.put("profile", p) }
+            arr.put(o)
         }
         index.writeText(arr.toString())
         return items
@@ -102,12 +175,19 @@ class Library(private val ctx: Context) {
         legacy.delete()
     }
 
-    companion object { const val PLACES_ID = "saved-places" }
+    companion object {
+        const val PLACES_ID = "saved-places"
+        const val PLACES_NAME = "My waypoints"
+    }
 }
 
-/** All visible items merged into one set of tracks and waypoints for the map. */
+/** All visible items merged into one set of tracks and waypoints for the map (hidden waypoints left out). */
 fun List<LibraryItem>.visibleGpx(): GpxData? {
     val v = filter { it.visible }
     if (v.isEmpty()) return null
-    return GpxData("", v.flatMap { it.data.tracks }, v.flatMap { it.data.waypoints })
+    return GpxData(
+        "",
+        v.flatMap { it.data.tracks },
+        v.flatMap { item -> item.data.waypoints.filterIndexed { i, _ -> i !in item.hiddenWpts } },
+    )
 }

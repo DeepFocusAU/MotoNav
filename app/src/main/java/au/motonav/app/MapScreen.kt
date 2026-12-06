@@ -71,6 +71,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.geojson.Point
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -120,6 +123,14 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     var placeRouteStep by remember { mutableStateOf(false) }
     var metersPerPixel by remember { mutableStateOf(0.0) }
     var lastGestureMs by remember { mutableStateOf(0L) }
+    // Save-a-waypoint popup (long-press your location, or Save on a dropped pin).
+    var saveWptAt by remember { mutableStateOf<GpxPoint?>(null) }
+    var saveRouteOpen by remember { mutableStateOf(false) }
+    // Measure tool: tap a start and an end; both can be dragged.
+    var measuring by remember { mutableStateOf(false) }
+    var measureA by remember { mutableStateOf<LatLng?>(null) }
+    var measureB by remember { mutableStateOf<LatLng?>(null) }
+    var camTick by remember { mutableStateOf(0) }
 
     // Simulator: ride along a GPX track instead of using the real GPS.
     var simMode by remember { mutableStateOf(false) }
@@ -230,11 +241,12 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
 
     // Track recording, switched on and off in Settings.
     fun setRecording(on: Boolean) {
+        prefs.edit().putBoolean("track_history", on).apply()
         if (on == rec.recording) return
         if (!on) {
             RecordingService.stop(context)
             val saved = Recorder.stop(context)
-            saved?.let { r -> runCatching { items = library.addBytes(r.gpx.toByteArray(), r.name, items) } }
+            saved?.let { r -> runCatching { items = library.addBytes(r.gpx.toByteArray(), r.name, items, ItemKind.RECORDED) } }
             Recorder.clear()
             Toast.makeText(
                 context,
@@ -250,6 +262,11 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 if (hasLocation) RecordingService.start(context)
             }
         }
+    }
+
+    // Track history stays on across app restarts.
+    LaunchedEffect(hasLocation) {
+        if (hasLocation && prefs.getBoolean("track_history", false) && !Recorder.state.value.recording) setRecording(true)
     }
 
     fun startRoute(dest: LatLng, profile: RouteProfile, reroute: Boolean = false) {
@@ -277,6 +294,8 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
 
     val mapView = rememberMapViewWithLifecycle()
     val currentLayer = rememberUpdatedState(layer)
+    val currentFix = rememberUpdatedState(fix)
+    val measuringState = rememberUpdatedState(measuring)
 
     // (Re)load the style whenever the chosen base layer changes.
     LaunchedEffect(map, layer) {
@@ -383,6 +402,13 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         onDispose { lm.removeUpdates(listener) }
     }
 
+    // Measure line.
+    LaunchedEffect(style, measureA, measureB, measuring) {
+        val a = measureA
+        val b = measureB
+        style?.showMeasure(if (measuring && a != null && b != null) listOf(GpxPoint(a.latitude, a.longitude), GpxPoint(b.latitude, b.longitude)) else null)
+    }
+
     // Dropped pin.
     LaunchedEffect(style, place) {
         val p = place?.takeIf { it.isPin }
@@ -475,6 +501,10 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                         val d = context.resources.displayMetrics.density
                         m.uiSettings.setAttributionMargins((20 * d).toInt(), 0, 0, (78 * d).toInt() + (BUTTON_SIZE.value * d).toInt())
                         m.addOnMapClickListener { latLng ->
+                            if (measuringState.value) {
+                                if (measureA == null) measureA = latLng else if (measureB == null) measureB = latLng
+                                return@addOnMapClickListener true
+                            }
                             val pt: PointF = m.projection.toScreenLocation(latLng)
                             val hit = m.queryRenderedFeatures(pt, GPX_WAYPOINT_LAYER).firstOrNull()
                                 ?: m.queryRenderedFeatures(
@@ -492,6 +522,17 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                             hit != null
                         }
                         m.addOnMapLongClickListener { latLng ->
+                            if (measuringState.value) return@addOnMapLongClickListener true
+                            // Long-press on (or near) your own location arrow: save it as a named waypoint.
+                            val me = currentFix.value
+                            if (me != null) {
+                                val a = m.projection.toScreenLocation(latLng)
+                                val b = m.projection.toScreenLocation(LatLng(me.latitude, me.longitude))
+                                if (kotlin.math.hypot((a.x - b.x).toDouble(), (a.y - b.y).toDouble()) < 60 * context.resources.displayMetrics.density) {
+                                    saveWptAt = GpxPoint(me.latitude, me.longitude)
+                                    return@addOnMapLongClickListener true
+                                }
+                            }
                             place = PlaceInfo("Dropped pin", "", latLng.latitude, latLng.longitude, isPin = true)
                             placeRouteStep = false
                             true
@@ -502,6 +543,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                             override fun onMoveEnd(detector: org.maplibre.android.gestures.MoveGestureDetector) { lastGestureMs = System.currentTimeMillis() }
                         })
                         m.addOnCameraMoveListener {
+                            camTick++
                             bearing = m.cameraPosition.bearing
                             metersPerPixel = m.projection.getMetersPerPixelAtLatitude(m.cameraPosition.target?.latitude ?: 0.0)
                         }
@@ -520,7 +562,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         )
 
         // My tracks, bottom left. Hidden while a bottom card is up.
-        val cardShowing = place != null || (activeRoute != null && !navMode)
+        val cardShowing = place != null || (activeRoute != null && !navMode) || measuring
         if (!cardShowing) Surface(
             onClick = { showLibrary = true },
             modifier = Modifier
@@ -534,6 +576,21 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             shadowElevation = 3.dp,
         ) {
             Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.List, contentDescription = "My tracks") }
+        }
+        // Measure, bottom left after My tracks (and SIM when shown).
+        if (!cardShowing && !measuring) Surface(
+            onClick = { place = null; measuring = true; measureA = null; measureB = null },
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .navigationBarsPadding()
+                .padding(start = 12.dp + (BUTTON_SIZE + 8.dp) * (if (simEnabled) 2 else 1), bottom = 16.dp)
+                .size(BUTTON_SIZE),
+            shape = androidx.compose.foundation.shape.CircleShape,
+            color = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shadowElevation = 3.dp,
+        ) {
+            Box(contentAlignment = Alignment.Center) { RulerGlyph(MaterialTheme.colorScheme.onSurface) }
         }
         // SIM / LIVE, beside My tracks. Only when the simulator is switched on in Settings.
         if (!cardShowing && simEnabled) Surface(
@@ -950,11 +1007,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                         if (routing) Text("Working it out…", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         TextButton(onClick = { place = null }) { Text("Close") }
                         if (pl.isPin && !placeRouteStep) {
-                            TextButton(onClick = {
-                                items = library.addWaypoint(items, GpxWaypoint(GpxPoint(pl.lat, pl.lon), "Pin " + java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date()), ""))
-                                place = null
-                                Toast.makeText(context, "Saved to My tracks > Saved places", Toast.LENGTH_SHORT).show()
-                            }) { Text("Save") }
+                            TextButton(onClick = { saveWptAt = GpxPoint(pl.lat, pl.lon); place = null }) { Text("Save") }
                         }
                         if (!placeRouteStep) {
                             Button(onClick = { placeRouteStep = true }) { Text("Route here") }
@@ -993,6 +1046,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                         if (routing) Text("Working it out…", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                         TextButton(onClick = { activeRoute = null; simRunning = false }) { Text("Cancel") }
+                        TextButton(enabled = !routing, onClick = { saveRouteOpen = true }) { Text("Save") }
                         Button(enabled = !routing, onClick = { navMode = true }) { Text("Start") }
                     }
                 }
@@ -1017,10 +1071,121 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             }
         }
 
+        // Save a waypoint with a name.
+        saveWptAt?.let { at ->
+            val n = (items.firstOrNull { it.id == Library.PLACES_ID }?.data?.waypoints?.size ?: 0) + 1
+            NameDialog(
+                title = "Save waypoint",
+                initial = "Waypoint $n",
+                onSave = { name ->
+                    items = library.addWaypoint(items, GpxWaypoint(at, name, ""))
+                    saveWptAt = null
+                    Toast.makeText(context, "Saved to My tracks > Waypoints", Toast.LENGTH_SHORT).show()
+                },
+                onCancel = { saveWptAt = null },
+            )
+        }
+        if (saveRouteOpen) activeRoute?.let { r ->
+            NameDialog(
+                title = "Save route",
+                initial = "Route (${r.profile.label}) %.0f km".format(r.lengthKm),
+                onSave = { name ->
+                    items = library.saveRoute(items, r, name)
+                    saveRouteOpen = false
+                    Toast.makeText(context, "Saved to My tracks > Routes", Toast.LENGTH_SHORT).show()
+                },
+                onCancel = { saveRouteOpen = false },
+            )
+        }
+
+        // Measure: line between the two points, draggable handles, and the distance on a card.
+        if (measuring) {
+            val m = map
+            val tick = camTick  // read so the handles move with the map
+            check(tick >= 0)
+            val density = LocalDensity.current.density
+            listOf(measureA, measureB).forEachIndexed { i, ll ->
+                if (m != null && ll != null) {
+                    val pt = m.projection.toScreenLocation(ll)
+                    Box(
+                        Modifier
+                            .offset { androidx.compose.ui.unit.IntOffset((pt.x - 22 * density).toInt(), (pt.y - 22 * density).toInt()) }
+                            .size(44.dp)
+                            .pointerInput(i) {
+                                detectDragGestures { change, drag ->
+                                    change.consume()
+                                    val cur = (if (i == 0) measureA else measureB) ?: return@detectDragGestures
+                                    val p = m.projection.toScreenLocation(cur)
+                                    val moved = m.projection.fromScreenLocation(PointF(p.x + drag.x, p.y + drag.y))
+                                    if (i == 0) measureA = moved else measureB = moved
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(20.dp)
+                                .background(Color.White, androidx.compose.foundation.shape.CircleShape)
+                                .padding(3.dp)
+                                .background(if (i == 0) Color(0xFF2E7D32) else Color(0xFFD32F2F), androidx.compose.foundation.shape.CircleShape),
+                        )
+                    }
+                }
+            }
+            Card(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(12.dp)
+                    .fillMaxWidth(),
+                elevation = androidx.compose.material3.CardDefaults.cardElevation(6.dp),
+            ) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    val a = measureA
+                    val b = measureB
+                    Text(
+                        when {
+                            a == null -> "Tap the start point"
+                            b == null -> "Tap the end point"
+                            else -> {
+                                val d = TrackSimulator.distanceM(GpxPoint(a.latitude, a.longitude), GpxPoint(b.latitude, b.longitude))
+                                val brg = ((TrackSimulator.bearingDeg(GpxPoint(a.latitude, a.longitude), GpxPoint(b.latitude, b.longitude)) % 360) + 360) % 360
+                                formatDistance(d) + "  ·  " + compass(brg.toFloat()) + " %03.0f°".format(brg)
+                            }
+                        },
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (a != null && b != null) Text("Straight line. Drag either point to adjust.", style = MaterialTheme.typography.bodySmall)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { measureA = null; measureB = null }) { Text("Clear") }
+                        Button(onClick = { measuring = false; measureA = null; measureB = null }) { Text("Done") }
+                    }
+                }
+            }
+        }
+
         // Full-screen pages, drawn over everything else.
         if (showLibrary) {
             LibraryPage(
                 items = items,
+                here = fix?.let { GpxPoint(it.latitude, it.longitude) },
+                onNavigate = { item ->
+                    showLibrary = false
+                    item.data.tracks.firstOrNull()?.points?.lastOrNull()?.let { end ->
+                        val prof = RouteProfile.entries.firstOrNull { it.name == item.profile } ?: routeProfile
+                        startRoute(LatLng(end.lat, end.lon), prof)
+                    }
+                },
+                onWptToggle = { ref, v -> items = library.setWaypointVisible(items, ref.item.id, ref.index, v) },
+                onWptZoom = { w ->
+                    showLibrary = false
+                    map?.locationComponent?.takeIf { it.isLocationComponentActivated }?.cameraMode = CameraMode.NONE
+                    map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(w.point.lat, w.point.lon), 14.0), 600)
+                    place = PlaceInfo(w.name.ifBlank { "Waypoint" }, w.desc, w.point.lat, w.point.lon, isPin = false)
+                },
+                onWptRename = { ref, name -> items = library.renameWaypoint(items, ref.index, name) },
+                onWptDelete = { ref -> items = library.deleteWaypoint(items, ref.index) },
                 onClose = { showLibrary = false },
                 onImport = { openGpx.launch(gpxTypes) },
                 onToggle = { item, v -> items = library.setVisible(items, item.id, v); simTrackIndex = 0; simRunning = false },

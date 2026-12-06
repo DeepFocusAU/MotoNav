@@ -77,3 +77,35 @@ fun TurnArrow(type: Int, color: Color, size: Dp = 44.dp) = Canvas(Modifier.size(
         drawPath(head, color)
     }
 }
+
+/** Eye (shown) or eye with a slash (hidden), for show/hide toggles. */
+@Composable
+fun EyeGlyph(visible: Boolean, color: Color, size: Dp = 24.dp) = Canvas(Modifier.size(size)) {
+    val w = this.size.width
+    val stroke = w * 0.09f
+    val c = if (visible) color else color.copy(alpha = 0.45f)
+    val outline = Path().apply {
+        moveTo(w * 0.06f, w / 2)
+        quadraticTo(w / 2, w * 0.05f, w * 0.94f, w / 2)
+        quadraticTo(w / 2, w * 0.95f, w * 0.06f, w / 2)
+        close()
+    }
+    drawPath(outline, c, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+    drawCircle(c, radius = w * 0.14f, center = Offset(w / 2, w / 2))
+    if (!visible) drawLine(color, Offset(w * 0.15f, w * 0.85f), Offset(w * 0.85f, w * 0.15f), stroke * 1.2f, StrokeCap.Round)
+}
+
+/** Ruler, for the measure tool. */
+@Composable
+fun RulerGlyph(color: Color, size: Dp = 24.dp) = Canvas(Modifier.size(size)) {
+    val w = this.size.width
+    val stroke = w * 0.08f
+    rotate(-45f) {
+        drawRect(color, topLeft = Offset(w * 0.08f, w * 0.34f), size = androidx.compose.ui.geometry.Size(w * 0.84f, w * 0.32f),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+        for (i in 1..4) {
+            val x = w * 0.08f + w * 0.84f * i / 5
+            drawLine(color, Offset(x, w * 0.34f), Offset(x, w * (if (i % 2 == 0) 0.52f else 0.46f)), stroke * 0.8f)
+        }
+    }
+}

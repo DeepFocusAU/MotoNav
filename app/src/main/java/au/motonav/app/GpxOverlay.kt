@@ -154,3 +154,21 @@ fun Style.showPin(lat: Double?, lon: Double?) {
         )
     )
 }
+
+/** Measure line between two points (dashed orange). Pass null to clear it. */
+fun Style.showMeasure(points: List<GpxPoint>?) {
+    val fc = if (points != null && points.size >= 2) {
+        FeatureCollection.fromFeature(Feature.fromGeometry(LineString.fromLngLats(points.map { Point.fromLngLat(it.lon, it.lat) })))
+    } else FeatureCollection.fromFeatures(emptyList())
+    val src = getSourceAs<GeoJsonSource>("measure")
+    if (src != null) { src.setGeoJson(fc); return }
+    addSource(GeoJsonSource("measure", fc))
+    addLayer(
+        LineLayer("measure-line", "measure").withProperties(
+            PropertyFactory.lineColor("#ff6d00"),
+            PropertyFactory.lineWidth(4f),
+            PropertyFactory.lineDasharray(arrayOf(2f, 1.5f)),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+        )
+    )
+}
