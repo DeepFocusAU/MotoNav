@@ -17,6 +17,17 @@ android {
         versionName = "0.1.1-spike"
     }
 
+    signingConfigs {
+        // Fixed debug key, committed on purpose (it is not secret), so each CI build
+        // installs over the previous one without wiping app data.
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
