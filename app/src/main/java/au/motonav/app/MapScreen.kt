@@ -460,6 +460,9 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                         m.uiSettings.isAttributionEnabled = true
                         m.uiSettings.isLogoEnabled = false
                         m.uiSettings.isCompassEnabled = false  // we draw our own compass, top right
+                        // Keep the attribution (i) clear of the navigation bar, beside the scale bar.
+                        val d = context.resources.displayMetrics.density
+                        m.uiSettings.setAttributionMargins((20 * d).toInt(), 0, 0, (80 * d).toInt() + (fabSize.value * d).toInt())
                         m.addOnMapClickListener { latLng ->
                             val pt: PointF = m.projection.toScreenLocation(latLng)
                             val hit = m.queryRenderedFeatures(pt, GPX_WAYPOINT_LAYER).firstOrNull()
