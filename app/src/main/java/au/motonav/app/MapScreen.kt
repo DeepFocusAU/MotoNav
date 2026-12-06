@@ -132,7 +132,12 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     var showOffline by remember { mutableStateOf(false) }
     var savedAreas by remember { mutableStateOf<List<SavedArea>>(emptyList()) }
     var downloadStatus by remember { mutableStateOf<String?>(null) }
-    fun refreshAreas() = offline.list { savedAreas = it }
+    fun refreshAreas() { savedAreas = offline.list() }
+    val onAreaProgress: (SavedArea) -> Unit = { a ->
+        downloadStatus = if (a.complete) "Saved: %.0f MB. Works with no signal.".format(a.bytes / 1e6)
+        else "Downloading %,d of %,d tiles (%.0f MB)".format(a.completed, a.required, a.bytes / 1e6)
+        refreshAreas()
+    }
 
     // Voice prompts.
     val tts = remember { TextToSpeech(context) { } }
@@ -321,6 +326,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         lc.cameraMode = CameraMode.TRACKING_GPS
         while (simRunning && !sim.finished) {
             delay(250)
+            if (!simRunning || !simMode) break  // switched off while we were waiting
             val loc = sim.step(0.25, simSpeedKmh.toDouble())
             lc.forceLocationUpdate(loc)
             fix = loc
@@ -641,7 +647,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                             HorizontalDivider()
                             Text("Saved areas", style = MaterialTheme.typography.titleSmall)
                             LazyColumn(Modifier.heightIn(max = 240.dp)) {
-                                items(savedAreas, key = { it.region.id }) { a ->
+                                items(savedAreas, key = { it.id }) { a ->
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Column(Modifier.weight(1f)) {
                                             Text(a.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
@@ -651,8 +657,8 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                                                 style = MaterialTheme.typography.bodySmall,
                                             )
                                         }
-                                        if (!a.complete) TextButton(onClick = { offline.resume(a) }) { Text("Resume") }
-                                        TextButton(onClick = { offline.delete(a) { refreshAreas() } }) { Text("Delete") }
+                                        if (!a.complete) TextButton(onClick = { offline.resume(a, onAreaProgress) }) { Text("Resume") }
+                                        TextButton(onClick = { offline.delete(a); refreshAreas() }) { Text("Delete") }
                                     }
                                 }
                             }
@@ -665,15 +671,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                             val c = bounds.center
                             val name = "NSW Topo %.2f, %.2f".format(c.latitude, c.longitude)
                             downloadStatus = "Starting download…"
-                            offline.download(
-                                layer, bounds, OfflineMaps.MIN_ZOOM, OfflineMaps.MAX_ZOOM, name,
-                                onProgress = { done, req, bytes, complete ->
-                                    downloadStatus = if (complete) "Saved: %.0f MB. Works with no signal.".format(bytes / 1e6)
-                                    else "Downloading %d of %d (%.0f MB)".format(done, req, bytes / 1e6)
-                                    if (complete) refreshAreas()
-                                },
-                                onError = { downloadStatus = "Problem: $it (it will keep retrying)" },
-                            )
+                            offline.download(layer, bounds, name, onAreaProgress)
                             refreshAreas()
                         }) { Text("Download") }
                     }

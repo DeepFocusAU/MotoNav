@@ -1,138 +1,196 @@
 package au.motonav.app
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.offline.OfflineManager
-import org.maplibre.android.offline.OfflineRegion
-import org.maplibre.android.offline.OfflineRegionError
-import org.maplibre.android.offline.OfflineRegionStatus
-import org.maplibre.android.offline.OfflineTilePyramidRegionDefinition
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.tan
 
 data class SavedArea(
-    val region: OfflineRegion,
+    val id: String,
     val name: String,
     val layer: String,
-    val completed: Long,
+    val north: Double, val south: Double, val east: Double, val west: Double,
     val required: Long,
+    val completed: Long,
     val bytes: Long,
-    val complete: Boolean,
-)
+) {
+    val complete get() = completed >= required
+}
 
 /**
- * Saves map tiles for an area so it works with no signal. Uses MapLibre's offline database,
- * so the normal map reads the saved tiles automatically.
+ * Saves map tiles for an area so it works with no signal.
+ *
+ * MapLibre's own offline downloader can't load a style from a local file, so we fetch the tiles
+ * ourselves and put them into MapLibre's tile cache under their normal URLs, with a long expiry.
+ * The live map then finds them there when there's no network.
  */
 class OfflineMaps(private val ctx: Context) {
-    private val om = OfflineManager.getInstance(ctx).apply { setOfflineMapboxTileCountLimit(MAX_TILES) }
+    private val om = OfflineManager.getInstance(ctx)
+    private val index = File(ctx.filesDir, "offline-areas.json")
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lock = Mutex()
+    private var job: Job? = null
 
-    /** The offline database keys tiles by URL, so the style only has to match the live one. */
-    private fun styleUrl(layer: BaseLayer): String {
-        val f = File(ctx.filesDir, "styles/${layer.name}.json")
-        f.parentFile?.mkdirs()
-        f.writeText(layer.styleJson())
-        return "file://" + f.absolutePath
+    init {
+        om.setMaximumAmbientCacheSize(CACHE_BYTES, object : OfflineManager.FileSourceCallback {
+            override fun onSuccess() = Unit
+            override fun onError(message: String) = Unit
+        })
     }
+
+    val downloading get() = job?.isActive == true
 
     fun estimateTiles(b: LatLngBounds, minZ: Int, maxZ: Int): Long =
         (minZ..maxZ).sumOf { z ->
-            val x0 = lonToX(b.longitudeWest, z); val x1 = lonToX(b.longitudeEast, z)
-            val y0 = latToY(b.latitudeNorth, z); val y1 = latToY(b.latitudeSouth, z)
+            val (x0, x1, y0, y1) = range(b.latitudeNorth, b.latitudeSouth, b.longitudeEast, b.longitudeWest, z)
             (x1 - x0 + 1).toLong() * (y1 - y0 + 1).toLong()
         }
 
+    fun list(): List<SavedArea> = runCatching {
+        val a = JSONArray(index.readText())
+        (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i)
+            SavedArea(
+                o.getString("id"), o.getString("name"), o.getString("layer"),
+                o.getDouble("n"), o.getDouble("s"), o.getDouble("e"), o.getDouble("w"),
+                o.getLong("required"), o.getLong("completed"), o.getLong("bytes"),
+            )
+        }
+    }.getOrDefault(emptyList())
+
+    private fun saveList(items: List<SavedArea>) {
+        val a = JSONArray()
+        items.forEach {
+            a.put(
+                JSONObject().put("id", it.id).put("name", it.name).put("layer", it.layer)
+                    .put("n", it.north).put("s", it.south).put("e", it.east).put("w", it.west)
+                    .put("required", it.required).put("completed", it.completed).put("bytes", it.bytes),
+            )
+        }
+        index.writeText(a.toString())
+    }
+
+    private suspend fun update(area: SavedArea) = lock.withLock {
+        saveList(list().map { if (it.id == area.id) area else it })
+    }
+
+    /** Starts (or resumes) downloading. [onProgress] is called on the main thread. */
     fun download(
         layer: BaseLayer,
         bounds: LatLngBounds,
-        minZ: Int,
-        maxZ: Int,
         name: String,
-        onProgress: (done: Long, required: Long, bytes: Long, complete: Boolean) -> Unit,
-        onError: (String) -> Unit,
-    ) {
-        val def = OfflineTilePyramidRegionDefinition(
-            styleUrl(layer), bounds, minZ.toDouble(), maxZ.toDouble(), ctx.resources.displayMetrics.density,
+        onProgress: (SavedArea) -> Unit,
+    ): SavedArea {
+        val area = SavedArea(
+            UUID.randomUUID().toString(), name, layer.name,
+            bounds.latitudeNorth, bounds.latitudeSouth, bounds.longitudeEast, bounds.longitudeWest,
+            estimateTiles(bounds, MIN_ZOOM, MAX_ZOOM), 0, 0,
         )
-        val meta = JSONObject().put("name", name).put("layer", layer.name).toString().toByteArray()
-        om.createOfflineRegion(def, meta, object : OfflineManager.CreateOfflineRegionCallback {
-            override fun onCreate(offlineRegion: OfflineRegion) {
-                offlineRegion.setObserver(object : OfflineRegion.OfflineRegionObserver {
-                    override fun onStatusChanged(status: OfflineRegionStatus) {
-                        onProgress(status.completedResourceCount, status.requiredResourceCount, status.completedResourceSize, status.isComplete)
-                        if (status.isComplete) offlineRegion.setDownloadState(OfflineRegion.STATE_INACTIVE)
-                    }
-                    override fun onError(error: OfflineRegionError) {
-                        // Individual tile failures are retried by MapLibre; report but keep going.
-                        onError(error.message)
-                    }
-                    override fun mapboxTileCountLimitExceeded(limit: Long) {
-                        onError("Area too big (over $limit tiles). Zoom in and try again.")
-                        offlineRegion.setDownloadState(OfflineRegion.STATE_INACTIVE)
-                    }
-                })
-                offlineRegion.setDownloadState(OfflineRegion.STATE_ACTIVE)
-            }
-            override fun onError(error: String) = onError(error)
-        })
+        saveList(list() + area)
+        run(area, onProgress)
+        return area
     }
 
-    fun list(onResult: (List<SavedArea>) -> Unit) {
-        om.listOfflineRegions(object : OfflineManager.ListOfflineRegionsCallback {
-            override fun onList(offlineRegions: Array<OfflineRegion>?) {
-                val regions = offlineRegions?.toList().orEmpty()
-                if (regions.isEmpty()) { onResult(emptyList()); return }
-                val out = arrayOfNulls<SavedArea>(regions.size)
-                var pending = regions.size
-                regions.forEachIndexed { i, r ->
-                    val meta = runCatching { JSONObject(String(r.metadata)) }.getOrNull()
-                    val name = meta?.optString("name") ?: "Area ${r.id}"
-                    val layer = meta?.optString("layer") ?: ""
-                    r.getStatus(object : OfflineRegion.OfflineRegionStatusCallback {
-                        override fun onStatus(status: OfflineRegionStatus?) {
-                            out[i] = SavedArea(
-                                r, name, layer,
-                                status?.completedResourceCount ?: 0, status?.requiredResourceCount ?: 0,
-                                status?.completedResourceSize ?: 0, status?.isComplete ?: false,
-                            )
-                            if (--pending == 0) onResult(out.filterNotNull())
+    fun resume(area: SavedArea, onProgress: (SavedArea) -> Unit) = run(area, onProgress)
+
+    private fun run(start: SavedArea, onProgress: (SavedArea) -> Unit) {
+        job?.cancel()
+        val layer = BaseLayer.valueOf(start.layer)
+        job = scope.launch {
+            val done = AtomicLong(0)
+            val bytes = AtomicLong(0)
+            var area = start
+            val far = System.currentTimeMillis() + 365L * 24 * 3600 * 1000
+            val urls = sequence {
+                for (z in MIN_ZOOM..MAX_ZOOM) {
+                    val (x0, x1, y0, y1) = range(start.north, start.south, start.east, start.west, z)
+                    for (x in x0..x1) for (y in y0..y1) {
+                        yield(layer.tileUrl.replace("{z}", "$z").replace("{x}", "$x").replace("{y}", "$y"))
+                    }
+                }
+            }.toList()
+            // 4 parallel workers over the tile list.
+            val workers = (0 until 4).map { w ->
+                launch {
+                    var i = w
+                    while (i < urls.size && isActive) {
+                        val data = fetch(urls[i])
+                        if (data != null) {
+                            om.putResourceWithUrl(urls[i], data, System.currentTimeMillis(), far, "", false)
+                            bytes.addAndGet(data.size.toLong())
                         }
-                        override fun onError(error: String?) {
-                            out[i] = SavedArea(r, name, layer, 0, 0, 0, false)
-                            if (--pending == 0) onResult(out.filterNotNull())
+                        val n = done.incrementAndGet()
+                        if (n % 25 == 0L || n == urls.size.toLong()) {
+                            area = area.copy(completed = n, bytes = bytes.get(), required = urls.size.toLong())
+                            update(area)
+                            val snapshot = area
+                            withContext(Dispatchers.Main) { onProgress(snapshot) }
                         }
-                    })
+                        i += 4
+                    }
                 }
             }
-            override fun onError(error: String) = onResult(emptyList())
-        })
+            workers.forEach { it.join() }
+        }
     }
 
-    fun resume(area: SavedArea) = area.region.setDownloadState(OfflineRegion.STATE_ACTIVE)
-
-    fun delete(area: SavedArea, done: () -> Unit) {
-        area.region.delete(object : OfflineRegion.OfflineRegionDeleteCallback {
-            override fun onDelete() = done()
-            override fun onError(error: String) = done()
-        })
+    private fun fetch(url: String): ByteArray? {
+        repeat(3) {
+            runCatching {
+                val c = URL(url).openConnection() as HttpURLConnection
+                c.connectTimeout = 15000
+                c.readTimeout = 20000
+                c.setRequestProperty("User-Agent", "MotoNav/0.x (Android; offline map download)")
+                if (c.responseCode == 200) return c.inputStream.use { it.readBytes() }
+                if (c.responseCode == 404) return null
+            }
+        }
+        return null
     }
+
+    fun delete(area: SavedArea) {
+        if (downloading) job?.cancel()
+        saveList(list().filter { it.id != area.id })
+        // Tiles stay in the cache until MapLibre evicts them; that's harmless.
+    }
+
+    private data class Range(val x0: Int, val x1: Int, val y0: Int, val y1: Int)
+
+    private fun range(n: Double, s: Double, e: Double, w: Double, z: Int) =
+        Range(lonToX(w, z), lonToX(e, z), latToY(n, z), latToY(s, z))
 
     companion object {
         const val MAX_TILES = 60_000L
         const val MIN_ZOOM = 8
         const val MAX_ZOOM = 15
-        /** Rough average size of a NSW topo tile, for the download estimate. */
         const val AVG_TILE_BYTES = 15_000L
+        const val CACHE_BYTES = 4L * 1024 * 1024 * 1024
 
         private fun lonToX(lon: Double, z: Int) = floor((lon + 180) / 360 * 2.0.pow(z)).toInt()
         private fun latToY(lat: Double, z: Int): Int {
             val r = Math.toRadians(lat.coerceIn(-85.0, 85.0))
-            return floor((1 - ln(tan(r) + 1 / kotlin.math.cos(r)) / PI) / 2 * 2.0.pow(z)).toInt()
+            return floor((1 - ln(tan(r) + 1 / cos(r)) / PI) / 2 * 2.0.pow(z)).toInt()
         }
     }
 }
