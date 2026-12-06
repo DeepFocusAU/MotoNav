@@ -101,6 +101,8 @@ class Library(private val ctx: Context) {
         runCatching { addBytes(legacy.readBytes(), "Imported GPX", emptyList()) }
         legacy.delete()
     }
+
+    companion object { const val PLACES_ID = "saved-places" }
 }
 
 /** All visible items merged into one set of tracks and waypoints for the map. */
@@ -108,6 +110,4 @@ fun List<LibraryItem>.visibleGpx(): GpxData? {
     val v = filter { it.visible }
     if (v.isEmpty()) return null
     return GpxData("", v.flatMap { it.data.tracks }, v.flatMap { it.data.waypoints })
-
-    companion object { const val PLACES_ID = "saved-places" }
 }
