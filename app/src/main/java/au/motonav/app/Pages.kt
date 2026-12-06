@@ -204,6 +204,8 @@ fun SettingsPage(
     onLayer: (BaseLayer) -> Unit,
     audioOn: Boolean,
     onAudio: (Boolean) -> Unit,
+    simEnabled: Boolean,
+    onSimEnabled: (Boolean) -> Unit,
     recording: Boolean,
     recordedKm: Double,
     onRecording: (Boolean) -> Unit,
@@ -236,6 +238,17 @@ fun SettingsPage(
                     Text("Spoken turns in Nav mode", style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(checked = audioOn, onCheckedChange = onAudio)
+            }
+
+            Row(
+                Modifier.fillMaxWidth().clickable { onSimEnabled(!simEnabled) }.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Simulator", style = MaterialTheme.typography.bodyLarge)
+                    Text("Shows a SIM/LIVE button to ride a track without moving. Off: always live GPS.", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(checked = simEnabled, onCheckedChange = onSimEnabled)
             }
 
             Section("Recording")

@@ -123,6 +123,8 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
 
     // Simulator: ride along a GPX track instead of using the real GPS.
     var simMode by remember { mutableStateOf(false) }
+    // The SIM/LIVE button only shows when the simulator is switched on in Settings. Off = always LIVE.
+    var simEnabled by remember { mutableStateOf(prefs.getBoolean("sim_enabled", false)) }
     var simRunning by remember { mutableStateOf(false) }
     var simTrackIndex by remember { mutableStateOf(0) }
     var simSpeedKmh by remember { mutableStateOf(60) }
@@ -533,6 +535,31 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         ) {
             Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.List, contentDescription = "My tracks") }
         }
+        // SIM / LIVE, beside My tracks. Only when the simulator is switched on in Settings.
+        if (!cardShowing && simEnabled) Surface(
+            onClick = {
+                if (!simMode && simulator == null) {
+                    Toast.makeText(context, "Open a GPX with a track to use the simulator", Toast.LENGTH_SHORT).show()
+                } else {
+                    simMode = !simMode
+                    simRunning = false
+                    fix = null  // don't show stale numbers from the other mode
+                }
+            },
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .navigationBarsPadding()
+                .padding(start = 12.dp + BUTTON_SIZE + 8.dp, bottom = 16.dp)
+                .size(BUTTON_SIZE),
+            shape = androidx.compose.foundation.shape.CircleShape,
+            color = if (simMode) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shadowElevation = 3.dp,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(if (simMode) "SIM" else "LIVE", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+        }
 
         // Turn-by-turn: a compact, see-through panel top left, beside the compass (never under it).
         activeRoute?.takeIf { navMode }?.let { r ->
@@ -702,20 +729,6 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     contentColor = if (navMode) Color.White else MaterialTheme.colorScheme.onSurface,
                 ) { Text(if (navMode) "NAV" else "MAP", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
             }
-            val simButton: @Composable () -> Unit = {
-                RoundButton(
-                    onClick = {
-                        if (!simMode && simulator == null) {
-                            Toast.makeText(context, "Open a GPX with a track to use the simulator", Toast.LENGTH_SHORT).show()
-                        } else {
-                            simMode = !simMode
-                            simRunning = false
-                            fix = null  // don't show stale numbers from the other mode
-                        }
-                    },
-                    color = if (simMode) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surface,
-                ) { Text(if (simMode) "SIM" else "LIVE", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
-            }
             val gearButton: @Composable () -> Unit = {
                 RoundButton(onClick = { showSettings = true }) { Icon(Icons.Filled.Settings, contentDescription = "Settings") }
             }
@@ -734,9 +747,9 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             }
             // On a short screen (e.g. a pop-up window above the dash) the rest go in a row along the bottom.
             if (compactHeight) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { modeButton(); simButton(); gearButton(); locButton() }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { modeButton(); gearButton(); locButton() }
             } else {
-                modeButton(); simButton(); gearButton(); locButton()
+                modeButton(); gearButton(); locButton()
             }
         }
 
@@ -1020,6 +1033,12 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 onLayer = { l -> layer = l; prefs.edit().putString("layer", l.name).apply() },
                 audioOn = audioOn,
                 onAudio = { setAudio(it) },
+                simEnabled = simEnabled,
+                onSimEnabled = { on ->
+                    simEnabled = on
+                    prefs.edit().putBoolean("sim_enabled", on).apply()
+                    if (!on && simMode) { simMode = false; simRunning = false; fix = null }
+                },
                 recording = rec.recording,
                 recordedKm = rec.distanceM / 1000,
                 onRecording = { setRecording(it) },
