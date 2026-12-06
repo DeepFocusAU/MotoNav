@@ -1,19 +1,44 @@
 package au.motonav.app
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import org.maplibre.android.MapLibre
 
 class MainActivity : ComponentActivity() {
     /** A GPX file handed to us by another app ("Open with" / "Share"). */
     private val incomingGpx = mutableStateOf<Uri?>(null)
+
+    /** Height in px of the Husky701 Dash's tacho strip over the bottom of the screen (0 = none). */
+    private val dashStripPx = mutableIntStateOf(0)
+    private val inPopup = mutableStateOf(false)
+    private val dashBack = object : androidx.activity.OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {}
+    }
+
+    private val dashStripReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = readDashStrip(intent)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -22,9 +47,21 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         enableEdgeToEdge()
         incomingGpx.value = intent.gpxUri()
+        inPopup.value = isInMultiWindowMode
+        readDashStrip(intent)
+        ContextCompat.registerReceiver(this, dashStripReceiver, IntentFilter(DashStrip.ACTION), ContextCompat.RECEIVER_EXPORTED)
+        // Under the dash strip MotoNav is the bike's map: Back with nothing open stays on the map
+        // instead of closing it. Added first, so the map's own Back handlers (tools, cards) win.
+        onBackPressedDispatcher.addCallback(this, dashBack)
         setContent {
             MaterialTheme {
-                MapScreen(incomingGpx = incomingGpx.value, onIncomingHandled = { incomingGpx.value = null })
+                // Under the dash strip: the map fills the screen above it, status bar area included.
+                // (In a pop-up window the dash already sized the window, so nothing to leave out.)
+                val stripPx = if (inPopup.value) 0 else dashStripPx.intValue
+                val stripDp = with(LocalDensity.current) { stripPx.toDp() }
+                Box(Modifier.fillMaxSize().padding(bottom = stripDp)) {
+                    MapScreen(incomingGpx = incomingGpx.value, onIncomingHandled = { incomingGpx.value = null })
+                }
             }
         }
     }
@@ -32,6 +69,41 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.gpxUri()?.let { incomingGpx.value = it }
+        readDashStrip(intent)
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(dashStripReceiver) }
+        super.onDestroy()
+    }
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        inPopup.value = isInMultiWindowMode
+        applySystemBars()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applySystemBars()   // bars swiped in come back hidden
+    }
+
+    private fun readDashStrip(intent: Intent?) {
+        if (intent?.hasExtra(DashStrip.EXTRA_HEIGHT_PX) != true) return
+        dashStripPx.intValue = intent.getIntExtra(DashStrip.EXTRA_HEIGHT_PX, 0).coerceAtLeast(0)
+        dashBack.isEnabled = dashStripPx.intValue > 0
+        applySystemBars()
+    }
+
+    /** With the dash strip up, MotoNav runs full screen: no status or navigation bar. */
+    private fun applySystemBars() {
+        val c = WindowCompat.getInsetsController(window, window.decorView)
+        if (dashStripPx.intValue > 0 && !isInMultiWindowMode) {
+            c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            c.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            c.show(WindowInsetsCompat.Type.systemBars())
+        }
     }
 
     @Suppress("DEPRECATION")
