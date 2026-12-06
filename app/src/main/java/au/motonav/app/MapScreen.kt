@@ -107,7 +107,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("motonav", Context.MODE_PRIVATE) }
     var layer by remember {
-        mutableStateOf(runCatching { BaseLayer.valueOf(prefs.getString("layer", null) ?: "") }.getOrDefault(BaseLayer.NSW_TOPO))
+        mutableStateOf(runCatching { BaseLayer.valueOf(prefs.getString("layer", null) ?: "") }.getOrDefault(BaseLayer.OPEN_TOPO))
     }
     var showSettings by remember { mutableStateOf(false) }
     val library = remember { Library(context) }
@@ -500,34 +500,9 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Big, glove-friendly "centre on me" button, bottom right.
-        FloatingActionButton(
-            onClick = {
-                if (hasLocation || simMode) {
-                    map?.locationComponent?.let {
-                        if (it.isLocationComponentActivated) {
-                            it.cameraMode = followMode(navMode, headingUp)
-                        }
-                    }
-                } else {
-                    permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION))
-                }
-            },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
-                .padding(20.dp)
-                .size(fabSize),
-            shape = androidx.compose.foundation.shape.CircleShape,
-            containerColor = MaterialTheme.colorScheme.surface,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-        ) {
-            Icon(Icons.Filled.LocationOn, contentDescription = "Centre on my location")
-        }
-
-        // Open a GPX file, bottom left.
-        // Round, so the bottom row fits small screens (the Note 10 at large display zoom is 320 dp wide).
-        FloatingActionButton(
+        // My tracks, bottom left. Hidden while a bottom card is up.
+        val cardShowing = place != null || (activeRoute != null && !navMode)
+        if (!cardShowing) FloatingActionButton(
             onClick = { showLibrary = true },
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -610,8 +585,23 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             }
         }
 
-        // Right-hand controls, one compact column so nothing can overlap:
-        // compass, zoom in/out, Map/Nav, SIM/LIVE, settings, background download indicator.
+        @Composable
+        fun RoundButton(
+            onClick: () -> Unit,
+            color: Color = MaterialTheme.colorScheme.surface,
+            contentColor: Color = MaterialTheme.colorScheme.onSurface,
+            size: androidx.compose.ui.unit.Dp = 52.dp,
+            content: @Composable () -> Unit,
+        ) = Surface(
+            onClick = onClick,
+            shape = androidx.compose.foundation.shape.CircleShape,
+            color = color,
+            contentColor = contentColor,
+            shadowElevation = 3.dp,
+            modifier = Modifier.size(size),
+        ) { Box(contentAlignment = Alignment.Center) { content() } }
+
+        // Top right: the live compass, and the background download indicator under it.
         Column(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -620,55 +610,10 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            @Composable
-            fun RoundButton(
-                onClick: () -> Unit,
-                color: Color = MaterialTheme.colorScheme.surface,
-                contentColor: Color = MaterialTheme.colorScheme.onSurface,
-                content: @Composable () -> Unit,
-            ) = Surface(
-                onClick = onClick,
-                shape = androidx.compose.foundation.shape.CircleShape,
-                color = color,
-                contentColor = contentColor,
-                shadowElevation = 3.dp,
-                modifier = Modifier.size(52.dp),
-            ) { Box(contentAlignment = Alignment.Center) { content() } }
-
-            // Live compass: the needle points north. Tap to switch north-up / heading-up.
+            // The needle points north. Tap to switch north-up / heading-up.
             RoundButton(onClick = { headingUp = !headingUp }) {
                 CompassNeedle(bearing.toFloat())
             }
-            // Map/Nav sits right under the compass so it stays under your thumb in both modes.
-            RoundButton(
-                onClick = { navMode = !navMode },
-                color = if (navMode) Color(0xFF1565C0) else MaterialTheme.colorScheme.surface,
-                contentColor = if (navMode) Color.White else MaterialTheme.colorScheme.onSurface,
-            ) { Text(if (navMode) "NAV" else "MAP", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
-            // Zoom buttons in Map mode only: Nav keeps the column short so it clears the banner.
-            if (!navMode) {
-                RoundButton(onClick = { map?.animateCamera(CameraUpdateFactory.zoomBy(1.0), 250) }) {
-                    PlusGlyph(MaterialTheme.colorScheme.onSurface)
-                }
-                RoundButton(onClick = { map?.animateCamera(CameraUpdateFactory.zoomBy(-1.0), 250) }) {
-                    PlusGlyph(MaterialTheme.colorScheme.onSurface, minus = true)
-                }
-            }
-            RoundButton(
-                onClick = {
-                    if (!simMode && simulator == null) {
-                        Toast.makeText(context, "Open a GPX with a track to use the simulator", Toast.LENGTH_SHORT).show()
-                    } else {
-                        simMode = !simMode
-                        simRunning = false
-                        fix = null  // don't show stale numbers from the other mode
-                    }
-                },
-                color = if (simMode) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surface,
-            ) { Text(if (simMode) "SIM" else "LIVE", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
-            RoundButton(onClick = { showSettings = true }) { Icon(Icons.Filled.Settings, contentDescription = "Settings") }
-
-            // Background map download: only shown while there is something to download.
             if (offlineStatus.queued > 0) {
                 Surface(
                     onClick = { showOffline = true },
@@ -688,6 +633,57 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     )
                 }
             }
+        }
+
+        // Bottom right: round buttons stacked up from the corner. Centre-on-me sits in the corner,
+        // and Map/Nav keeps its place in both modes (the zoom buttons above it hide in Nav).
+        if (!cardShowing) Column(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 16.dp, bottom = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (!navMode) {
+                RoundButton(onClick = { map?.animateCamera(CameraUpdateFactory.zoomBy(1.0), 250) }) {
+                    PlusGlyph(MaterialTheme.colorScheme.onSurface)
+                }
+                RoundButton(onClick = { map?.animateCamera(CameraUpdateFactory.zoomBy(-1.0), 250) }) {
+                    PlusGlyph(MaterialTheme.colorScheme.onSurface, minus = true)
+                }
+            }
+            RoundButton(
+                onClick = { navMode = !navMode },
+                color = if (navMode) Color(0xFF1565C0) else MaterialTheme.colorScheme.surface,
+                contentColor = if (navMode) Color.White else MaterialTheme.colorScheme.onSurface,
+            ) { Text(if (navMode) "NAV" else "MAP", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+            RoundButton(
+                onClick = {
+                    if (!simMode && simulator == null) {
+                        Toast.makeText(context, "Open a GPX with a track to use the simulator", Toast.LENGTH_SHORT).show()
+                    } else {
+                        simMode = !simMode
+                        simRunning = false
+                        fix = null  // don't show stale numbers from the other mode
+                    }
+                },
+                color = if (simMode) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surface,
+            ) { Text(if (simMode) "SIM" else "LIVE", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+            RoundButton(onClick = { showSettings = true }) { Icon(Icons.Filled.Settings, contentDescription = "Settings") }
+            // Centre on me: bigger, in the corner.
+            RoundButton(
+                size = fabSize,
+                onClick = {
+                    if (hasLocation || simMode) {
+                        map?.locationComponent?.let {
+                            if (it.isLocationComponentActivated) it.cameraMode = followMode(navMode, headingUp)
+                        }
+                    } else {
+                        permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION))
+                    }
+                },
+            ) { Icon(Icons.Filled.LocationOn, contentDescription = "Centre on my location") }
         }
 
         if (showOffline) {
@@ -851,7 +847,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         val cardModifier = Modifier
             .align(Alignment.BottomCenter)
             .navigationBarsPadding()
-            .padding(start = 12.dp, end = 12.dp, bottom = fabSize + 32.dp)
+            .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
             .fillMaxWidth()
         val pl = place
         if (pl != null) {

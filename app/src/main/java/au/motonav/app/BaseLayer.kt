@@ -19,7 +19,7 @@ enum class BaseLayer(
         attribution = "© State of New South Wales (Spatial Services)",
     ),
     OPEN_TOPO(
-        label = "OpenTopo",
+        label = "OSM Topo (OpenTopoMap)",
         // Covers Victoria until a Vicmap-based topo pack exists. Fair-use service: testing only.
         tileUrl = "https://tile.opentopomap.org/{z}/{x}/{y}.png",
         maxZoom = 17,
