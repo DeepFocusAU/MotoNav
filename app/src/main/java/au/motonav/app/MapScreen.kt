@@ -191,6 +191,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     }
     fun importGpx(uri: Uri) = importGpx(listOf(uri))
 
+
     // Pick one or more GPX files from anywhere on the phone (Downloads, Drive, SD card...).
     val openGpx = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         importGpx(uris)
@@ -220,6 +221,30 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     Manifest.permission.ACCESS_COARSE_LOCATION,
                 )
             )
+        }
+    }
+
+    // Track recording, switched on and off in Settings.
+    fun setRecording(on: Boolean) {
+        if (on == rec.recording) return
+        if (!on) {
+            RecordingService.stop(context)
+            val saved = Recorder.stop(context)
+            saved?.let { r -> runCatching { items = library.addBytes(r.gpx.toByteArray(), r.name, items) } }
+            Recorder.clear()
+            Toast.makeText(
+                context,
+                saved?.let { "Ride saved to ${it.location} and My tracks" } ?: "Nothing recorded",
+                Toast.LENGTH_LONG,
+            ).show()
+        } else {
+            Recorder.start()
+            if (!simMode) {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                }
+                if (hasLocation) RecordingService.start(context)
+            }
         }
     }
 
@@ -493,6 +518,9 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 .navigationBarsPadding()
                 .padding(20.dp)
                 .size(fabSize),
+            shape = androidx.compose.foundation.shape.CircleShape,
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
             Icon(Icons.Filled.LocationOn, contentDescription = "Centre on my location")
         }
@@ -506,6 +534,9 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 .navigationBarsPadding()
                 .padding(20.dp)
                 .size(fabSize),
+            shape = androidx.compose.foundation.shape.CircleShape,
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
             Icon(Icons.Filled.List, contentDescription = "My tracks")
         }
@@ -555,87 +586,28 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             }
         }
 
-        // Ride dashboard, top left. Tap it to pick the track to follow.
-        Surface(
-            onClick = { if ((gpx?.tracks?.size ?: 0) > 0) showTrackPicker = true },
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .statusBarsPadding()
-                .padding(top = top, start = 12.dp),
-            shape = RoundedCornerShape(16.dp),
-            shadowElevation = 3.dp,
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-        ) {
-            Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                val f = fix
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(
-                        if (f != null && f.hasSpeed()) "%.0f".format(f.speed * 3.6) else "--",
-                        style = MaterialTheme.typography.displaySmall,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(" km/h", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 6.dp))
-                }
+        // Distance to go, top left, on a solid background. Tap it to pick the track to follow.
+        val prog = progress
+        if (prog != null) {
+            Surface(
+                onClick = { if ((gpx?.tracks?.size ?: 0) > 0) showTrackPicker = true },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(top = top, start = 12.dp),
+                shape = RoundedCornerShape(16.dp),
+                shadowElevation = 3.dp,
+                color = MaterialTheme.colorScheme.surface,
+            ) {
+                val off = prog.offTrackM > OFF_TRACK_M
                 Text(
-                    buildString {
-                        append(if (f != null && f.hasBearing() && f.speed > 1) compass(f.bearing) else "-")
-                        append("   ")
-                        append(if (f != null && f.hasAltitude() && f.provider != "motonav-sim") "%.0f m".format(f.altitude) else "- m")
-                    },
-                    style = MaterialTheme.typography.bodyLarge,
+                    if (off) "OFF TRACK %.0f m".format(prog.offTrackM) else "%.1f km to go".format(prog.remainingM / 1000),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = if (off) Color(0xFFD32F2F) else MaterialTheme.colorScheme.onSurface,
                 )
-                progress?.let { p ->
-                    Text(
-                        if (p.offTrackM > OFF_TRACK_M) "OFF TRACK %.0f m".format(p.offTrackM)
-                        else "%.1f km to go".format(p.remainingM / 1000),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = if (p.offTrackM > OFF_TRACK_M) Color(0xFFD32F2F) else MaterialTheme.colorScheme.primary,
-                    )
-                }
             }
-        }
-
-        // Record button, right side above the centre-on-me button.
-        Surface(
-            onClick = {
-                if (rec.recording) {
-                    RecordingService.stop(context)
-                    val saved = Recorder.stop(context)
-                    saved?.let { r ->
-                        runCatching { items = library.addBytes(r.gpx.toByteArray(), r.name, items) }
-                    }
-                    Recorder.clear()
-                    Toast.makeText(
-                        context,
-                        saved?.let { "Ride saved to ${it.location} and My tracks" } ?: "Nothing recorded",
-                        Toast.LENGTH_LONG,
-                    ).show()
-                } else {
-                    Recorder.start()
-                    if (!simMode) {
-                        if (Build.VERSION.SDK_INT >= 33) {
-                            permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
-                        }
-                        if (hasLocation) RecordingService.start(context)
-                    }
-                }
-            },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
-                .padding(end = 20.dp + fabSize + 12.dp, bottom = 20.dp + (fabSize - 48.dp) / 2),
-            shape = RoundedCornerShape(24.dp),
-            color = if (rec.recording) Color(0xFFD32F2F) else MaterialTheme.colorScheme.surface,
-            contentColor = if (rec.recording) Color.White else Color(0xFFD32F2F),
-            shadowElevation = 3.dp,
-        ) {
-            Text(
-                if (rec.recording) "■ %.1f km".format(rec.distanceM / 1000) else "● REC",
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-            )
         }
 
         // Right-hand controls, one compact column so nothing can overlap:
@@ -997,6 +969,9 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 onLayer = { l -> layer = l; prefs.edit().putString("layer", l.name).apply() },
                 audioOn = audioOn,
                 onAudio = { setAudio(it) },
+                recording = rec.recording,
+                recordedKm = rec.distanceM / 1000,
+                onRecording = { setRecording(it) },
                 offline = offlineStatus,
                 onOffline = { showOffline = true },
                 onImport = { openGpx.launch(gpxTypes) },

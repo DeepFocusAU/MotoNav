@@ -204,6 +204,9 @@ fun SettingsPage(
     onLayer: (BaseLayer) -> Unit,
     audioOn: Boolean,
     onAudio: (Boolean) -> Unit,
+    recording: Boolean,
+    recordedKm: Double,
+    onRecording: (Boolean) -> Unit,
     offline: OfflineStatus,
     onOffline: () -> Unit,
     onImport: () -> Unit,
@@ -233,6 +236,22 @@ fun SettingsPage(
                     Text("Spoken turns in Nav mode", style = MaterialTheme.typography.bodySmall)
                 }
                 Switch(checked = audioOn, onCheckedChange = onAudio)
+            }
+
+            Section("Recording")
+            Row(
+                Modifier.fillMaxWidth().clickable { onRecording(!recording) }.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Record my track", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        if (recording) "Recording: %.1f km. Turn off to save it to My tracks.".format(recordedKm)
+                        else "Keeps recording with the screen off",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Switch(checked = recording, onCheckedChange = onRecording)
             }
 
             Section("Offline maps")
