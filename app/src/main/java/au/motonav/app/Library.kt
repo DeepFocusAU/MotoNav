@@ -55,6 +55,28 @@ class Library(private val ctx: Context) {
     fun setVisible(items: List<LibraryItem>, id: String, visible: Boolean) =
         save(items.map { if (it.id == id) it.copy(visible = visible) else it })
 
+    /** Adds a waypoint to the "Saved places" item, creating it the first time. */
+    fun addWaypoint(items: List<LibraryItem>, wpt: GpxWaypoint): List<LibraryItem> {
+        val existing = items.firstOrNull { it.id == PLACES_ID }
+        val wpts = (existing?.data?.waypoints ?: emptyList()) + wpt
+        val xml = buildString {
+            append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<gpx version=\"1.1\" creator=\"MotoNav\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
+            append("<metadata><name>Saved places</name></metadata>\n")
+            wpts.forEach { w ->
+                append("<wpt lat=\"%.6f\" lon=\"%.6f\"><name>%s</name>".format(java.util.Locale.US, w.point.lat, w.point.lon, esc(w.name)))
+                if (w.desc.isNotBlank()) append("<desc>${esc(w.desc)}</desc>")
+                append("</wpt>\n")
+            }
+            append("</gpx>\n")
+        }
+        File(dir, "$PLACES_ID.gpx").writeText(xml)
+        val data = GpxData("Saved places", emptyList(), wpts)
+        val item = existing?.copy(data = data, visible = true) ?: LibraryItem(PLACES_ID, "Saved places", true, System.currentTimeMillis(), data)
+        return save(listOf(item) + items.filter { it.id != PLACES_ID })
+    }
+
+    private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
     fun rename(items: List<LibraryItem>, id: String, name: String) =
         save(items.map { if (it.id == id) it.copy(name = name) else it })
 
@@ -86,4 +108,6 @@ fun List<LibraryItem>.visibleGpx(): GpxData? {
     val v = filter { it.visible }
     if (v.isEmpty()) return null
     return GpxData("", v.flatMap { it.data.tracks }, v.flatMap { it.data.waypoints })
+
+    companion object { const val PLACES_ID = "saved-places" }
 }

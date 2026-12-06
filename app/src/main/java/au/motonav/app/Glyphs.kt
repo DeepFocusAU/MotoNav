@@ -43,3 +43,37 @@ fun CompassNeedle(bearing: Float, size: Dp = 34.dp) = Canvas(Modifier.size(size)
         drawCircle(Color.White, radius = w * 0.06f, center = Offset(c, c))
     }
 }
+
+/** Turn arrow for a Valhalla manoeuvre type: an arrow rotated to the turn, or a U shape for U-turns. */
+@Composable
+fun TurnArrow(type: Int, color: Color, size: Dp = 44.dp) = Canvas(Modifier.size(size)) {
+    val w = this.size.width
+    val angle = when (type) {
+        9, 18, 20, 23, 37 -> 45f     // slight right, ramp/exit/stay right, merge right
+        10 -> 90f                     // right
+        11 -> 135f                    // sharp right
+        14 -> -135f                   // sharp left
+        15 -> -90f                    // left
+        16, 19, 21, 24, 38 -> -45f   // slight left, ramp/exit/stay left, merge left
+        else -> 0f
+    }
+    val stroke = w * 0.13f
+    if (type == 12 || type == 13) {
+        // U-turn: up, over, down.
+        val l = w * 0.3f; val r = w * 0.7f
+        val dir = if (type == 12) 1f else -1f
+        val (a, b) = if (dir > 0) l to r else r to l
+        drawLine(color, Offset(a, w * 0.85f), Offset(a, w * 0.35f), stroke, StrokeCap.Round)
+        drawArc(color, 180f, 180f * dir, false, Offset(l, w * 0.15f), androidx.compose.ui.geometry.Size(r - l, w * 0.4f),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, cap = StrokeCap.Round))
+        drawLine(color, Offset(b, w * 0.35f), Offset(b, w * 0.6f), stroke, StrokeCap.Round)
+        val head = Path().apply { moveTo(b - w * 0.14f, w * 0.55f); lineTo(b + w * 0.14f, w * 0.55f); lineTo(b, w * 0.78f); close() }
+        drawPath(head, color)
+        return@Canvas
+    }
+    rotate(angle) {
+        drawLine(color, Offset(w / 2, w * 0.9f), Offset(w / 2, w * 0.3f), stroke, StrokeCap.Round)
+        val head = Path().apply { moveTo(w / 2, w * 0.08f); lineTo(w * 0.78f, w * 0.4f); lineTo(w * 0.22f, w * 0.4f); close() }
+        drawPath(head, color)
+    }
+}

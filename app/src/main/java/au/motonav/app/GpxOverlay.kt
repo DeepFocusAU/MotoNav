@@ -137,3 +137,20 @@ fun Style.showRoute(points: List<GpxPoint>?) {
         addLayer(casing); addLayer(line)
     }
 }
+
+/** A dropped pin (long-press), drawn as a red dot with a white ring. Pass null to clear it. */
+fun Style.showPin(lat: Double?, lon: Double?) {
+    val fc = if (lat != null && lon != null) FeatureCollection.fromFeature(Feature.fromGeometry(Point.fromLngLat(lon, lat)))
+    else FeatureCollection.fromFeatures(emptyList())
+    val src = getSourceAs<GeoJsonSource>("pin")
+    if (src != null) { src.setGeoJson(fc); return }
+    addSource(GeoJsonSource("pin", fc))
+    addLayer(
+        CircleLayer("pin-dot", "pin").withProperties(
+            PropertyFactory.circleRadius(9f),
+            PropertyFactory.circleColor("#e53935"),
+            PropertyFactory.circleStrokeColor("#ffffff"),
+            PropertyFactory.circleStrokeWidth(3f),
+        )
+    )
+}

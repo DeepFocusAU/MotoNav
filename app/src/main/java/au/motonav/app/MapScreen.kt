@@ -70,6 +70,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.geojson.Point
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -94,7 +99,8 @@ import org.maplibre.android.maps.Style
 /** Blue Mountains, NSW: a sensible first view for the spike. */
 private val START = LatLng(-33.70, 150.30)
 
-data class WaypointInfo(val name: String, val desc: String)
+/** A tapped waypoint or a long-press dropped pin. */
+data class PlaceInfo(val name: String, val desc: String, val lat: Double, val lon: Double, val isPin: Boolean)
 
 @Composable
 fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
@@ -109,8 +115,9 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     val gpx = remember(items) { items.visibleGpx() }
     var showLibrary by remember { mutableStateOf(false) }
     var zoomTarget by remember { mutableStateOf<GpxData?>(null) }
-    var selectedWpt by remember { mutableStateOf<WaypointInfo?>(null) }
-    var selectedWptLatLng by remember { mutableStateOf<LatLng?>(null) }
+    var place by remember { mutableStateOf<PlaceInfo?>(null) }
+    var placeRouteStep by remember { mutableStateOf(false) }
+    var metersPerPixel by remember { mutableStateOf(0.0) }
 
     // Simulator: ride along a GPX track instead of using the real GPS.
     var simMode by remember { mutableStateOf(false) }
@@ -121,7 +128,6 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     var showTrackPicker by remember { mutableStateOf(false) }
     // Turn-by-turn route, when one is active. It takes over from the GPX track for following and SIM.
     var activeRoute by remember { mutableStateOf<RouteResult?>(null) }
-    var routeDest by remember { mutableStateOf<LatLng?>(null) }
     var routeProfile by remember { mutableStateOf(RouteProfile.GRAVEL) }
     var routing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -171,7 +177,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         }
         simTrackIndex = 0
         simRunning = false
-        selectedWpt = null
+        place = null
         // One file: zoom to it. Several: zoom to everything that was added.
         zoomTarget = if (uris.size == 1) last else items.take(uris.size - failed.size).let { added ->
             GpxData("", added.flatMap { it.data.tracks }, added.flatMap { it.data.waypoints })
@@ -233,7 +239,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     followTrack = true
                     simRunning = false
                     if (!reroute) zoomTarget = GpxData("", listOf(r.track), emptyList())
-                    if (reroute) say("Rerouting", "reroute") else navMode = true
+                    if (reroute) say("Rerouting", "reroute")
                 }
                 .onFailure { Toast.makeText(context, "Couldn't find a route: ${it.message}", Toast.LENGTH_LONG).show() }
             routing = false
@@ -348,6 +354,12 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         onDispose { lm.removeUpdates(listener) }
     }
 
+    // Dropped pin.
+    LaunchedEffect(style, place) {
+        val p = place?.takeIf { it.isPin }
+        style?.showPin(p?.lat, p?.lon)
+    }
+
     // Draw the active route.
     LaunchedEffect(style, activeRoute) {
         style?.showRoute(activeRoute?.points)
@@ -413,7 +425,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         // Scale touch targets for wider screens; the Note 10 (412 dp wide) uses the base size.
         val fabSize = if (maxWidth > 600.dp) 72.dp else 64.dp
         // Controls under the top bar move down while the turn-by-turn banner is showing.
-        val top = if (activeRoute != null && navMode) 104.dp else 12.dp
+        val top = if (activeRoute != null && navMode) 156.dp else 12.dp
 
         AndroidView(
             factory = {
@@ -429,20 +441,28 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                                     android.graphics.RectF(pt.x - 40, pt.y - 40, pt.x + 40, pt.y + 40),
                                     GPX_WAYPOINT_LAYER,
                                 ).firstOrNull()
-                            selectedWptLatLng = (hit?.geometry() as? Point)?.let { LatLng(it.latitude(), it.longitude()) }
-                            selectedWpt = hit?.let {
-                                WaypointInfo(
-                                    it.getStringProperty("name") ?: "",
-                                    it.getStringProperty("desc") ?: "",
-                                )
-                            }
+                            val gp = hit?.geometry() as? Point
+                            place = if (hit != null && gp != null) PlaceInfo(
+                                hit.getStringProperty("name") ?: "Waypoint",
+                                hit.getStringProperty("desc") ?: "",
+                                gp.latitude(), gp.longitude(), isPin = false,
+                            ) else null
+                            placeRouteStep = false
                             if (hit == null) simBarVisible = true
                             hit != null
                         }
-                        m.addOnMapLongClickListener { latLng -> routeDest = latLng; true }
-                        m.addOnCameraMoveListener { bearing = m.cameraPosition.bearing }
+                        m.addOnMapLongClickListener { latLng ->
+                            place = PlaceInfo("Dropped pin", "", latLng.latitude, latLng.longitude, isPin = true)
+                            placeRouteStep = false
+                            true
+                        }
+                        m.addOnCameraMoveListener {
+                            bearing = m.cameraPosition.bearing
+                            metersPerPixel = m.projection.getMetersPerPixelAtLatitude(m.cameraPosition.target?.latitude ?: 0.0)
+                        }
                         m.addOnCameraIdleListener {
                             bearing = m.cameraPosition.bearing
+                            metersPerPixel = m.projection.getMetersPerPixelAtLatitude(m.cameraPosition.target?.latitude ?: 0.0)
                             if (currentLayer.value == BaseLayer.NSW_TOPO && m.cameraPosition.zoom >= 9) {
                                 offline.enqueueView(m.projection.visibleRegion.latLngBounds)
                             }
@@ -499,59 +519,39 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     .fillMaxWidth(),
                 colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF1565C0), contentColor = Color.White),
             ) {
-                Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val nm = nextManeuver
+                    nm?.let { TurnArrow(it.second.type, Color.White); Spacer(Modifier.width(10.dp)) }
                     Column(Modifier.weight(1f)) {
-                        val nm = nextManeuver
                         Text(
                             nm?.let { formatDistance(it.third) } ?: "%.1f km".format(r.lengthKm),
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            nm?.second?.instruction ?: "Route ready (${r.profile.label}), %.0f min".format(r.timeSec / 60),
+                            nm?.second?.instruction ?: "Head to the route",
                             style = MaterialTheme.typography.bodyLarge,
                             maxLines = 2,
                         )
+                        nm?.let { r.maneuvers.getOrNull(it.first + 1) }?.let { then ->
+                            Text("Then: ${then.instruction}", style = MaterialTheme.typography.bodySmall, maxLines = 1, color = Color.White.copy(alpha = 0.8f))
+                        }
+                        progress?.let { p ->
+                            val remainingSec = if (r.lengthKm > 0) r.timeSec * (p.remainingM / 1000) / r.lengthKm else 0.0
+                            val arrive = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
+                                .format(java.util.Date(System.currentTimeMillis() + (remainingSec * 1000).toLong()))
+                            Text(
+                                "%.0f km  ·  %s  ·  arrive %s".format(p.remainingM / 1000, formatDuration(remainingSec), arrive),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
                     TextButton(onClick = { activeRoute = null; simRunning = false; navMode = false; simMode = false; fix = null }) {
                         Text("End", color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
             }
-        }
-
-        // Route here: pick a profile, then go.
-        routeDest?.let { dest ->
-            AlertDialog(
-                onDismissRequest = { routeDest = null },
-                title = { Text("Route here") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            if (Router.available(context)) "Offline motorcycle route from " + (if (fix != null) "your position" else "the map centre") + "."
-                            else "This phone has no offline routing data yet.",
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            RouteProfile.entries.forEach { p ->
-                                FilterChip(selected = routeProfile == p, onClick = { routeProfile = p }, label = { Text(p.label) })
-                            }
-                        }
-                        Text(
-                            when (routeProfile) {
-                                RouteProfile.TAR -> "Sealed roads, avoids dirt."
-                                RouteProfile.GRAVEL -> "Happy on gravel, avoids highways."
-                                RouteProfile.ADVENTURE -> "Prefers tracks and fire trails, no highways."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        if (routing) Text("Working it out…", fontWeight = FontWeight.Bold)
-                    }
-                },
-                confirmButton = {
-                    TextButton(enabled = !routing, onClick = { startRoute(dest, routeProfile); routeDest = null }) { Text("Go") }
-                },
-                dismissButton = { TextButton(onClick = { routeDest = null }) { Text("Cancel") } },
-            )
         }
 
         // Ride dashboard, top left. Tap it to pick the track to follow.
@@ -758,7 +758,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         LaunchedEffect(simRunning, simBarVisible) {
             if (simRunning && simBarVisible) { delay(4000); simBarVisible = false }
         }
-        if (simMode && simulator != null) {
+        if (simMode && simulator != null && place == null && !(activeRoute != null && !navMode)) {
             val sim = simulator
             fun restart() {
                 simRunning = false
@@ -775,7 +775,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .navigationBarsPadding()
-                    .padding(start = 20.dp, bottom = fabSize + 36.dp),
+                    .padding(start = 20.dp, bottom = fabSize + 52.dp),
                 shape = RoundedCornerShape(28.dp),
                 shadowElevation = 4.dp,
                 color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -874,25 +874,107 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             )
         }
 
-        // Waypoint details when one is tapped.
-        selectedWpt?.let { w ->
-            Card(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, top = top + 128.dp)
-                    .fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(16.dp)) {
-                    Text(w.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    if (w.desc.isNotBlank()) Text(w.desc, style = MaterialTheme.typography.bodyLarge)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        selectedWptLatLng?.let { ll ->
-                            TextButton(onClick = { selectedWpt = null; routeDest = ll }) { Text("Route here") }
+        // Bottom card: a tapped waypoint or dropped pin, or the route preview. Sits above the bottom row.
+        val cardModifier = Modifier
+            .align(Alignment.BottomCenter)
+            .navigationBarsPadding()
+            .padding(start = 12.dp, end = 12.dp, bottom = fabSize + 32.dp)
+            .fillMaxWidth()
+        val pl = place
+        if (pl != null) {
+            Card(cardModifier, elevation = androidx.compose.material3.CardDefaults.cardElevation(6.dp)) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(pl.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 2)
+                    if (pl.desc.isNotBlank()) Text(pl.desc, style = MaterialTheme.typography.bodyMedium, maxLines = 4)
+                    val here = fix
+                    Text(
+                        "%.5f, %.5f".format(pl.lat, pl.lon) +
+                            (here?.let { "  ·  " + formatDistance(TrackSimulator.distanceM(GpxPoint(it.latitude, it.longitude), GpxPoint(pl.lat, pl.lon))) + " away" } ?: ""),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (placeRouteStep) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            RouteProfile.entries.forEach { p ->
+                                FilterChip(selected = routeProfile == p, onClick = { routeProfile = p }, label = { Text(p.label, maxLines = 1) })
+                            }
                         }
-                        TextButton(onClick = { selectedWpt = null }) { Text("Close") }
+                        Text(
+                            when (routeProfile) {
+                                RouteProfile.TAR -> "Sealed roads, avoids dirt."
+                                RouteProfile.GRAVEL -> "Happy on gravel, avoids highways."
+                                RouteProfile.ADVENTURE -> "Prefers tracks and fire trails, no highways."
+                            } + if (!Router.available(context)) " No offline routing data on this phone yet." else "",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                        if (routing) Text("Working it out…", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { place = null }) { Text("Close") }
+                        if (pl.isPin && !placeRouteStep) {
+                            TextButton(onClick = {
+                                items = library.addWaypoint(items, GpxWaypoint(GpxPoint(pl.lat, pl.lon), "Pin " + java.text.SimpleDateFormat("d MMM HH:mm", java.util.Locale.getDefault()).format(java.util.Date()), ""))
+                                place = null
+                                Toast.makeText(context, "Saved to My tracks > Saved places", Toast.LENGTH_SHORT).show()
+                            }) { Text("Save") }
+                        }
+                        if (!placeRouteStep) {
+                            Button(onClick = { placeRouteStep = true }) { Text("Route here") }
+                        } else {
+                            Button(enabled = !routing, onClick = {
+                                startRoute(LatLng(pl.lat, pl.lon), routeProfile)
+                                place = null
+                            }) { Text("Get route") }
+                        }
                     }
                 }
+            }
+        } else if (activeRoute != null && !navMode) {
+            // Route preview (also shown when you leave Nav with a route still active).
+            val r = activeRoute!!
+            Card(cardModifier, elevation = androidx.compose.material3.CardDefaults.cardElevation(6.dp)) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "%.0f km  ·  %s".format(r.lengthKm, formatDuration(r.timeSec)),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        RouteProfile.entries.forEach { p ->
+                            FilterChip(
+                                selected = r.profile == p,
+                                enabled = !routing,
+                                onClick = {
+                                    if (p != r.profile) r.points.lastOrNull()?.let { startRoute(LatLng(it.lat, it.lon), p) }
+                                    routeProfile = p
+                                },
+                                label = { Text(p.label, maxLines = 1) },
+                            )
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                        if (routing) Text("Working it out…", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { activeRoute = null; simRunning = false }) { Text("Cancel") }
+                        Button(enabled = !routing, onClick = { navMode = true }) { Text("Start") }
+                    }
+                }
+            }
+        }
+
+        // Scale bar, bottom left above My tracks.
+        if (metersPerPixel > 0 && pl == null && !(activeRoute != null && !navMode)) {
+            val density = LocalDensity.current.density
+            val maxM = metersPerPixel * 90 * density
+            val nice = listOf(10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 20_000.0, 50_000.0, 100_000.0, 200_000.0)
+                .lastOrNull { it <= maxM } ?: 10.0
+            val widthDp = (nice / metersPerPixel / density).dp
+            Column(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .navigationBarsPadding()
+                    .padding(start = 20.dp, bottom = fabSize + 26.dp),
+            ) {
+                Text(if (nice >= 1000) "%.0f km".format(nice / 1000) else "%.0f m".format(nice), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Box(Modifier.width(widthDp).height(4.dp).background(Color(0xCC000000)))
             }
         }
 
@@ -977,6 +1059,11 @@ private fun rememberMapViewWithLifecycle(): MapView {
 }
 
 private const val OFF_TRACK_M = 100.0
+
+private fun formatDuration(sec: Double): String {
+    val m = (sec / 60).toInt()
+    return if (m >= 60) "%d h %02d min".format(m / 60, m % 60) else "$m min"
+}
 
 private fun compass(bearing: Float): String =
     listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")[(((bearing % 360) + 360) % 360 / 45f + 0.5f).toInt() % 8]
