@@ -301,7 +301,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     if (!reroute) zoomTarget = GpxData("", listOf(r.track), emptyList())
                     if (reroute) say("Rerouting", "reroute")
                 }
-                .onFailure { Toast.makeText(context, "Couldn't find a route: ${it.message}", Toast.LENGTH_LONG).show() }
+                .onFailure { Toast.makeText(context, Router.friendlyError(it), Toast.LENGTH_LONG).show() }
             routing = false
         }
     }
