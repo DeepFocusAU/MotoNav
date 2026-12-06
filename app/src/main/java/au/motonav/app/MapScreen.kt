@@ -434,6 +434,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                         m.cameraPosition = CameraPosition.Builder().target(START).zoom(10.0).build()
                         m.uiSettings.isAttributionEnabled = true
                         m.uiSettings.isLogoEnabled = false
+                        m.uiSettings.isCompassEnabled = false  // we draw our own compass, top right
                         m.addOnMapClickListener { latLng ->
                             val pt: PointF = m.projection.toScreenLocation(latLng)
                             val hit = m.queryRenderedFeatures(pt, GPX_WAYPOINT_LAYER).firstOrNull()
