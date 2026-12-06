@@ -214,6 +214,7 @@ fun LibraryPage(
                                     }
                                     Text(
                                         "$kind · ${date.format(Date(item.addedMs))} · %.0f km".format(item.lengthKm) +
+                                            (remember(item.id, item.data) { item.data.ascentM }?.let { " · ↑ %,.0f m".format(it) } ?: "") +
                                             if (item.data.waypoints.isNotEmpty()) " · ${item.data.waypoints.size} wpts" else "",
                                         style = MaterialTheme.typography.bodySmall,
                                         maxLines = 2,

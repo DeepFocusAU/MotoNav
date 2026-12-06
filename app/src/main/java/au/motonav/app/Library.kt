@@ -138,7 +138,11 @@ class Library(private val ctx: Context) {
         }
         tracks.forEach { t ->
             append("<trk><name>${esc(t.name)}</name><trkseg>\n")
-            t.points.forEach { p -> append("<trkpt lat=\"%.6f\" lon=\"%.6f\"/>\n".format(Locale.US, p.lat, p.lon)) }
+            t.points.forEach { p ->
+                append("<trkpt lat=\"%.6f\" lon=\"%.6f\"".format(Locale.US, p.lat, p.lon))
+                val e = p.ele
+                if (e != null) append("><ele>%.1f</ele></trkpt>\n".format(Locale.US, e)) else append("/>\n")
+            }
             append("</trkseg></trk>\n")
         }
         append("</gpx>\n")

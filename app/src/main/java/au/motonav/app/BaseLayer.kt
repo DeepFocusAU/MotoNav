@@ -36,7 +36,8 @@ enum class BaseLayer(
         bulkOk = true,
         bounds = doubleArrayOf(140.99, -37.51, 153.64, -28.15),
         note = "NSW only, full topo detail. Free to download.",
-        minZoom = 9,
+        // The NSW overview tiles (z<12) are a coloured speckle; show national topo there instead.
+        minZoom = 12,
     ),
     QLD_TOPO(
         label = "QLD Topo",
@@ -75,7 +76,35 @@ enum class BaseLayer(
         note = "Everywhere, street map. Kept as you view it; can't be downloaded in bulk (OSM rules).",
     );
 
-    fun covers(lat: Double, lon: Double) = lon >= bounds[0] && lon <= bounds[2] && lat >= bounds[1] && lat <= bounds[3]
+    /** Inside the box, and for the state layers also on the right side of the state borders. */
+    fun covers(lat: Double, lon: Double): Boolean {
+        if (lon < bounds[0] || lon > bounds[2] || lat < bounds[1] || lat > bounds[3]) return false
+        return when (this) {
+            NSW_TOPO -> !inVic(lat, lon) && !inQldNorthOfNsw(lat, lon)
+            QLD_TOPO -> !(lon < 148.9 && lat < -29.0) && (lon >= 141.0 || lat > -26.0)
+            else -> true
+        }
+    }
+
+    private companion object {
+        // The Murray, then the straight line to Cape Howe: a rough NSW/Vic border (lon, lat).
+        val murray = listOf(
+            140.99 to -33.98, 142.4 to -34.6, 143.6 to -35.3, 144.9 to -36.0,
+            146.0 to -36.0, 147.0 to -36.1, 148.2 to -36.8, 149.98 to -37.505,
+        )
+
+        fun inVic(lat: Double, lon: Double): Boolean {
+            if (lat > -33.98) return false
+            for (i in 0 until murray.size - 1) {
+                val (x0, y0) = murray[i]; val (x1, y1) = murray[i + 1]
+                if (lon in x0..x1) return lat < y0 + (y1 - y0) * (lon - x0) / (x1 - x0)
+            }
+            return false
+        }
+
+        // West of the border rivers the NSW/QLD line is 29°S.
+        fun inQldNorthOfNsw(lat: Double, lon: Double) = lon < 148.9 && lat > -29.0
+    }
 
     /** State layers sit on top of the national topo, so the map isn't blank outside the state. */
     private val fallback: BaseLayer? get() = if (this in listOf(NSW_TOPO, QLD_TOPO, TAS_TOPO)) AUS_TOPO else null
@@ -107,7 +136,7 @@ enum class BaseLayer(
           "layers": [
             { "id": "background", "type": "background", "paint": { "background-color": "#efeadf" } },
             $fbLayer
-            { "id": "base", "type": "raster", "source": "base" }
+            { "id": "base", "type": "raster", "source": "base", "minzoom": ${minZoom} }
           ]
         }
         """.trimIndent()

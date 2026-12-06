@@ -104,7 +104,7 @@ class OfflineMaps(private val ctx: Context) {
         if (!layer.bulkOk) return
         val top = minOf(MAX_ZOOM, layer.maxZoom)
         if (estimate(b, MIN_ZOOM, top) > MAX_VIEW_TILES) return
-        for (z in MIN_ZOOM..top) eachTile(b, z) { x, y -> add(layer, z, x, y, "map view") }
+        for (z in MIN_ZOOM..top) eachTile(b, z) { x, y -> add(tileLayer(layer, z), z, x, y, "map view") }
         kick()
     }
 
@@ -118,7 +118,7 @@ class OfflineMaps(private val ctx: Context) {
                 val r = if (z >= 14) 1 else 0
                 for (dx in -r..r) for (dy in -r..r) keys += (x + dx) to (y + dy)
             }
-            keys.forEach { (x, y) -> add(layer, z, x, y, label) }
+            keys.forEach { (x, y) -> add(tileLayer(layer, z), z, x, y, label) }
         }
         kick()
     }
@@ -131,7 +131,7 @@ class OfflineMaps(private val ctx: Context) {
         val area = OfflineArea(name, layer, b.longitudeWest, b.latitudeSouth, b.longitudeEast, b.latitudeNorth, n.toInt())
         areas = listOf(area) + areas
         saveAreas()
-        for (z in AREA_MIN_ZOOM..layer.maxZoom) eachTile(b, z) { x, y -> add(layer, z, x, y, name) }
+        for (z in AREA_MIN_ZOOM..layer.maxZoom) eachTile(b, z) { x, y -> add(tileLayer(layer, z), z, x, y, name) }
         kick()
         return true
     }
@@ -144,6 +144,10 @@ class OfflineMaps(private val ctx: Context) {
         publish()
     }
 
+    /** Below a state layer's first zoom the map shows national topo, so that is what gets saved there. */
+    private fun tileLayer(layer: BaseLayer, z: Int): BaseLayer =
+        if (z < layer.minZoom) BaseLayer.AUS_TOPO else layer
+
     private fun eachTile(b: LatLngBounds, z: Int, f: (Int, Int) -> Unit) {
         val x0 = lonToX(b.longitudeWest, z); val x1 = lonToX(b.longitudeEast, z)
         val y0 = latToY(b.latitudeNorth, z); val y1 = latToY(b.latitudeSouth, z)
@@ -153,7 +157,7 @@ class OfflineMaps(private val ctx: Context) {
     private fun areaDone(a: OfflineArea): Int {
         var n = 0
         val b = LatLngBounds.from(a.north, a.east, a.south, a.west)
-        for (z in AREA_MIN_ZOOM..a.layer.maxZoom) eachTile(b, z) { x, y -> if ("${a.layer.name}/$z/$x/$y" in done) n++ }
+        for (z in AREA_MIN_ZOOM..a.layer.maxZoom) eachTile(b, z) { x, y -> if ("${tileLayer(a.layer, z).name}/$z/$x/$y" in done) n++ }
         return n
     }
 
