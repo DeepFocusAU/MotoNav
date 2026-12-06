@@ -1,0 +1,68 @@
+name: Routing tiles
+
+# Builds offline Valhalla routing tiles from OpenStreetMap for a region and
+# publishes them as a single tiles.tar artifact for the app.
+on:
+  workflow_dispatch:
+    inputs:
+      region:
+        description: "test (Central Coast/Hunter/Hawkesbury) or nswvic (NSW + ACT + Victoria)"
+        required: true
+        default: test
+        type: choice
+        options: [test, nswvic]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+
+      - name: Pick bounding box
+        id: bbox
+        run: |
+          if [ "${{ inputs.region }}" = "nswvic" ]; then
+            echo "bbox=140.9,-39.3,153.7,-28.1" >> "$GITHUB_OUTPUT"
+          else
+            echo "bbox=150.5,-33.8,151.8,-32.5" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download OpenStreetMap (Australia)
+        run: |
+          mkdir -p work
+          curl -sSL -o work/australia.osm.pbf https://download.geofabrik.de/australia-oceania/australia-latest.osm.pbf
+          ls -lh work
+
+      - name: Cut region
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool
+          osmium extract -b "${{ steps.bbox.outputs.bbox }}" work/australia.osm.pbf -o work/region.osm.pbf --overwrite
+          rm work/australia.osm.pbf
+          ls -lh work
+
+      - name: Build Valhalla tiles
+        run: |
+          docker run --rm -v "$PWD/work:/data" ghcr.io/valhalla/valhalla:latest bash -c '
+            set -e
+            mkdir -p /data/valhalla_tiles
+            valhalla_build_config --mjolnir-tile-dir /data/valhalla_tiles --mjolnir-tile-extract /data/tiles.tar \
+              --mjolnir-timezone /data/valhalla_tiles/timezones.sqlite --mjolnir-admin /data/valhalla_tiles/admins.sqlite \
+              > /data/valhalla.json
+            valhalla_build_admins -c /data/valhalla.json /data/region.osm.pbf || true
+            valhalla_build_timezones > /data/valhalla_tiles/timezones.sqlite || true
+            valhalla_build_tiles -c /data/valhalla.json /data/region.osm.pbf
+            valhalla_build_extract -c /data/valhalla.json -v
+            valhalla_service --version || true
+          '
+          sudo chown -R "$USER" work
+          ls -lh work/tiles.tar
+
+      - name: Upload tiles
+        uses: actions/upload-artifact@v4
+        with:
+          name: routing-tiles-${{ inputs.region }}
+          path: work/tiles.tar
+          compression-level: 0
+          retention-days: 30
