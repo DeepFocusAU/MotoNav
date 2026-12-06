@@ -12,6 +12,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +34,9 @@ class MainActivity : ComponentActivity() {
 
     /** Height in px of the Husky701 Dash's tacho strip over the bottom of the screen (0 = none). */
     private val dashStripPx = mutableIntStateOf(0)
+    /** The dash supports hiding its strip (it sends [DashStrip.EXTRA_HIDDEN]), and whether it is hidden now. */
+    private val dashCanHide = mutableStateOf(false)
+    private val dashHidden = mutableStateOf(false)
     private val inPopup = mutableStateOf(false)
     private val dashBack = object : androidx.activity.OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {}
@@ -40,6 +46,7 @@ class MainActivity : ComponentActivity() {
         override fun onReceive(context: Context, intent: Intent) = readDashStrip(intent)
     }
 
+    @OptIn(ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         MapLibre.getInstance(this)
@@ -57,10 +64,19 @@ class MainActivity : ComponentActivity() {
             MaterialTheme {
                 // Under the dash strip: the map fills the screen above it, status bar area included.
                 // (In a pop-up window the dash already sized the window, so nothing to leave out.)
-                val stripPx = if (inPopup.value) 0 else dashStripPx.intValue
+                // With the strip hidden the map has the whole screen.
+                val underStrip = !inPopup.value && dashStripPx.intValue > 0
+                val stripPx = if (underStrip && !dashHidden.value) dashStripPx.intValue else 0
                 val stripDp = with(LocalDensity.current) { stripPx.toDp() }
-                Box(Modifier.fillMaxSize().padding(bottom = stripDp)) {
-                    MapScreen(incomingGpx = incomingGpx.value, onIncomingHandled = { incomingGpx.value = null })
+                // The keyboard comes up over the strip, so the strip's height counts as already
+                // taken off the keyboard's: pages pad only for the part of the keyboard above it.
+                Box(Modifier.fillMaxSize().padding(bottom = stripDp).consumeWindowInsets(PaddingValues(bottom = stripDp))) {
+                    MapScreen(
+                        incomingGpx = incomingGpx.value,
+                        onIncomingHandled = { incomingGpx.value = null },
+                        dashStrip = if (underStrip && dashCanHide.value) dashHidden.value else null,
+                        onDashStrip = { visible -> askDashStrip(visible) },
+                    )
                 }
             }
         }
@@ -91,11 +107,21 @@ class MainActivity : ComponentActivity() {
     private fun readDashStrip(intent: Intent?) {
         if (intent?.hasExtra(DashStrip.EXTRA_HEIGHT_PX) != true) return
         dashStripPx.intValue = intent.getIntExtra(DashStrip.EXTRA_HEIGHT_PX, 0).coerceAtLeast(0)
+        dashCanHide.value = intent.hasExtra(DashStrip.EXTRA_HIDDEN)
+        dashHidden.value = dashStripPx.intValue > 0 && intent.getBooleanExtra(DashStrip.EXTRA_HIDDEN, false)
         dashBack.isEnabled = dashStripPx.intValue > 0
         applySystemBars()
     }
 
-    /** With the dash strip up, MotoNav runs full screen: no status or navigation bar. */
+    /** Asks the Husky701 dash to hide or show its tacho strip. It answers with the new state. */
+    private fun askDashStrip(visible: Boolean) {
+        runCatching {
+            sendBroadcast(Intent(DashStrip.DASH_ACTION_VISIBLE).setPackage(DashStrip.DASH_PKG)
+                .putExtra(DashStrip.DASH_EXTRA_VISIBLE, visible))
+        }
+    }
+
+    /** With the dash strip up (or hidden by the rider), MotoNav runs full screen: no status or navigation bar. */
     private fun applySystemBars() {
         val c = WindowCompat.getInsetsController(window, window.decorView)
         if (dashStripPx.intValue > 0 && !isInMultiWindowMode) {

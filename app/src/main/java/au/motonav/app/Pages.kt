@@ -10,6 +10,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -66,7 +78,8 @@ fun FullScreenPage(
 ) {
     BackHandler(onBack = onClose)
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(Modifier.statusBarsPadding().navigationBarsPadding()) {
+        // imePadding: with the keyboard up the page ends at its top edge, so lists still scroll to the end.
+        Column(Modifier.statusBarsPadding().navigationBarsPadding().imePadding()) {
             Surface(shadowElevation = 2.dp) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
@@ -470,13 +483,40 @@ fun SearchPage(
             .onFailure { error = "Online search failed: ${it.message}" }
         busy = false
     }
-    FullScreenPage(title = "Search", onClose = onClose) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    val keyboardUp = WindowInsets.ime.asPaddingValues().calculateBottomPadding() > 0.dp
+    fun hideKeyboard() { keyboard?.hide(); focus.clearFocus() }
+    val listState = rememberLazyListState()
+    // Scrolling the results puts the keyboard away, so the whole list is in view.
+    androidx.compose.runtime.LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) hideKeyboard()
+    }
+    FullScreenPage(
+        title = "Search",
+        onClose = onClose,
+        actions = {
+            // Put the keyboard away to see more results (it comes back when you tap the search box).
+            if (keyboardUp) TextButton(onClick = { hideKeyboard() }) {
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null)
+                Text("Hide keyboard")
+            }
+        },
+    ) {
         Column {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
                 singleLine = true,
                 placeholder = { Text("Town, campsite, road, waypoint…") },
+                trailingIcon = {
+                    if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                    }
+                },
+                // The keyboard's Search key puts it away to show the results.
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { hideKeyboard() }),
                 modifier = Modifier.fillMaxWidth().padding(12.dp),
             )
             Text(
@@ -489,7 +529,7 @@ fun SearchPage(
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
-            LazyColumn {
+            LazyColumn(state = listState) {
                 items(local + remote) { r ->
                     Row(
                         Modifier.fillMaxWidth().clickable { onPick(r) }.padding(horizontal = 16.dp, vertical = 10.dp),

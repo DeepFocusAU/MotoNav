@@ -113,3 +113,45 @@ fun RulerGlyph(color: Color, size: Dp = 24.dp) = Canvas(Modifier.size(size).sema
         }
     }
 }
+
+/** Folded paper map, for the Map view button (free look, north up). */
+@Composable
+fun MapGlyph(color: Color, size: Dp = 26.dp) = Canvas(Modifier.size(size).semantics { contentDescription = "Map view" }) {
+    val w = this.size.width
+    val stroke = w * 0.08f
+    val top = w * 0.18f
+    val bot = w * 0.82f
+    val x = listOf(w * 0.08f, w * 0.36f, w * 0.64f, w * 0.92f)
+    // Three panels, zig-zagging like a folded map.
+    val outline = Path().apply {
+        moveTo(x[0], top + w * 0.06f); lineTo(x[1], top); lineTo(x[2], top + w * 0.06f); lineTo(x[3], top)
+        lineTo(x[3], bot - w * 0.06f); lineTo(x[2], bot); lineTo(x[1], bot - w * 0.06f); lineTo(x[0], bot); close()
+    }
+    drawPath(outline, color, style = androidx.compose.ui.graphics.drawscope.Stroke(stroke, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+    drawLine(color, Offset(x[1], top), Offset(x[1], bot - w * 0.06f), stroke)
+    drawLine(color, Offset(x[2], top + w * 0.06f), Offset(x[2], bot), stroke)
+}
+
+/** Navigation arrowhead, for the turn-by-turn (Nav) view button. */
+@Composable
+fun NavArrowGlyph(color: Color, size: Dp = 26.dp) = Canvas(Modifier.size(size).semantics { contentDescription = "Turn-by-turn view" }) {
+    val w = this.size.width
+    val arrow = Path().apply {
+        moveTo(w * 0.5f, w * 0.06f)
+        lineTo(w * 0.88f, w * 0.92f)
+        lineTo(w * 0.5f, w * 0.72f)
+        lineTo(w * 0.12f, w * 0.92f)
+        close()
+    }
+    drawPath(arrow, color)
+}
+
+/** Small chevron, up or down, for the show / hide dash strip tab. */
+@Composable
+fun ChevronGlyph(color: Color, up: Boolean, size: Dp = 20.dp) = Canvas(Modifier.size(size)) {
+    val w = this.size.width
+    val stroke = w * 0.14f
+    val (yEdge, yTip) = if (up) w * 0.68f to w * 0.32f else w * 0.32f to w * 0.68f
+    drawLine(color, Offset(w * 0.18f, yEdge), Offset(w * 0.5f, yTip), stroke, StrokeCap.Round)
+    drawLine(color, Offset(w * 0.5f, yTip), Offset(w * 0.82f, yEdge), stroke, StrokeCap.Round)
+}
