@@ -114,3 +114,23 @@ object GpxStore {
 
     fun clear(ctx: Context) { file(ctx).delete() }
 }
+
+/** Draws the ride being recorded as a red line. */
+fun Style.showRecording(points: List<RecPoint>) {
+    val fc = if (points.size >= 2) {
+        FeatureCollection.fromFeature(
+            Feature.fromGeometry(LineString.fromLngLats(points.map { Point.fromLngLat(it.lon, it.lat) }))
+        )
+    } else FeatureCollection.fromFeatures(emptyList())
+    val src = getSourceAs<GeoJsonSource>("rec-track")
+    if (src != null) { src.setGeoJson(fc); return }
+    addSource(GeoJsonSource("rec-track", fc))
+    addLayer(
+        LineLayer("rec-track-line", "rec-track").withProperties(
+            PropertyFactory.lineColor("#ff2d2d"),
+            PropertyFactory.lineWidth(5f),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+        )
+    )
+}

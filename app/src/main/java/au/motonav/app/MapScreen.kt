@@ -5,6 +5,13 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.PointF
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.Build
+import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -37,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -86,6 +95,15 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     val simulator = remember(gpx, simTrackIndex) {
         gpx?.tracks?.getOrNull(simTrackIndex)?.let { TrackSimulator(it) }
     }
+    // The track being followed (the same one the simulator rides).
+    val follower = remember(gpx, simTrackIndex) {
+        gpx?.tracks?.getOrNull(simTrackIndex)?.let { TrackFollower(it) }
+    }
+    var followTrack by remember { mutableStateOf(true) }
+
+    // Latest position, from GPS or the simulator: drives the dashboard.
+    var fix by remember { mutableStateOf<Location?>(null) }
+    val rec by Recorder.state.collectAsState()
 
     fun importGpx(uri: Uri) {
         runCatching { GpxStore.import(context, uri) }
@@ -163,11 +181,44 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         if (m == null || s == null) return@LaunchedEffect
         if (simMode) {
             m.enableLocation(context, s, useGps = false)
-            simulator?.let { m.locationComponent.forceLocationUpdate(it.locationAt(it.distanceM, 0.0)) }
+            simulator?.let {
+                val loc = it.locationAt(it.distanceM, 0.0)
+                m.locationComponent.forceLocationUpdate(loc)
+                fix = loc
+            }
             m.locationComponent.cameraMode = CameraMode.TRACKING_GPS
         } else if (hasLocation) {
             m.enableLocation(context, s, useGps = true)
         }
+    }
+
+    // Live GPS for the dashboard (the map dot has its own engine).
+    DisposableEffect(hasLocation, simMode) {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val listener = LocationListener { fix = it }
+        if (hasLocation && !simMode) {
+            @SuppressLint("MissingPermission")
+            fun register() = runCatching {
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, listener, Looper.getMainLooper())
+            }
+            register()
+        }
+        onDispose { lm.removeUpdates(listener) }
+    }
+
+    // Draw the ride being recorded.
+    LaunchedEffect(style, rec.points.size) {
+        style?.showRecording(rec.points)
+    }
+
+    // Off-track alert: buzz once when the rider strays more than 100 m from the followed track.
+    val progress = remember(fix, follower, followTrack) {
+        val f = fix
+        if (followTrack && f != null) follower?.progress(f.latitude, f.longitude) else null
+    }
+    val offTrack = (progress?.offTrackM ?: 0.0) > OFF_TRACK_M
+    LaunchedEffect(offTrack) {
+        if (offTrack) context.buzz()
     }
 
     // Simulator clock: 4 fixes a second while playing.
@@ -180,7 +231,10 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         lc.cameraMode = CameraMode.TRACKING_GPS
         while (simRunning && !sim.finished) {
             delay(250)
-            lc.forceLocationUpdate(sim.step(0.25, simSpeedKmh.toDouble()))
+            val loc = sim.step(0.25, simSpeedKmh.toDouble())
+            lc.forceLocationUpdate(loc)
+            fix = loc
+            Recorder.add(loc)
             simDistanceM = sim.distanceM
         }
         simRunning = false
@@ -278,6 +332,85 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             icon = {},
         )
 
+        // Ride dashboard, top left under the layer chips. Tap it to pick the track to follow.
+        Surface(
+            onClick = { if ((gpx?.tracks?.size ?: 0) > 0) showTrackPicker = true },
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(top = 72.dp, start = 12.dp),
+            shape = RoundedCornerShape(16.dp),
+            shadowElevation = 3.dp,
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+        ) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                val f = fix
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        if (f != null && f.hasSpeed()) "%.0f".format(f.speed * 3.6) else "--",
+                        style = MaterialTheme.typography.displaySmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(" km/h", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 6.dp))
+                }
+                Text(
+                    buildString {
+                        append(if (f != null && f.hasBearing() && f.speed > 1) compass(f.bearing) else "-")
+                        append("   ")
+                        append(if (f != null && f.hasAltitude() && f.provider != "motonav-sim") "%.0f m".format(f.altitude) else "- m")
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+                progress?.let { p ->
+                    Text(
+                        if (p.offTrackM > OFF_TRACK_M) "OFF TRACK %.0f m".format(p.offTrackM)
+                        else "%.1f km to go".format(p.remainingM / 1000),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (p.offTrackM > OFF_TRACK_M) Color(0xFFD32F2F) else MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+
+        // Record button, right side above the centre-on-me button.
+        Surface(
+            onClick = {
+                if (rec.recording) {
+                    RecordingService.stop(context)
+                    val saved = Recorder.stop(context)
+                    Toast.makeText(
+                        context,
+                        saved?.let { "Ride saved to $it" } ?: "Nothing recorded",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                } else {
+                    Recorder.start()
+                    if (!simMode) {
+                        if (Build.VERSION.SDK_INT >= 33) {
+                            permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                        }
+                        if (hasLocation) RecordingService.start(context)
+                    }
+                }
+            },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 20.dp, bottom = fabSize + 36.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = if (rec.recording) Color(0xFFD32F2F) else MaterialTheme.colorScheme.surface,
+            contentColor = if (rec.recording) Color.White else Color(0xFFD32F2F),
+            shadowElevation = 3.dp,
+        ) {
+            Text(
+                if (rec.recording) "■ %.1f km".format(rec.distanceM / 1000) else "● REC",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+
         // SIM / LIVE switch, top right under the layer chips.
         Surface(
             onClick = {
@@ -311,7 +444,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(start = 12.dp, end = 12.dp, bottom = fabSize + 36.dp)
+                    .padding(start = 12.dp, end = 12.dp, bottom = fabSize + 96.dp)
                     .fillMaxWidth(),
             ) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -364,19 +497,23 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         if (showTrackPicker) {
             AlertDialog(
                 onDismissRequest = { showTrackPicker = false },
-                title = { Text("Simulate which track?") },
+                title = { Text("Follow which track?") },
                 text = {
                     Column {
                         gpx?.tracks?.forEachIndexed { i, t ->
                             TextButton(onClick = {
                                 simRunning = false
                                 simTrackIndex = i
+                                followTrack = true
                                 showTrackPicker = false
                             }) { Text(t.name, style = MaterialTheme.typography.bodyLarge) }
                         }
                     }
                 },
                 confirmButton = { TextButton(onClick = { showTrackPicker = false }) { Text("Cancel") } },
+                dismissButton = {
+                    TextButton(onClick = { followTrack = false; showTrackPicker = false }) { Text("Don't follow") }
+                },
             )
         }
 
@@ -386,7 +523,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, top = 124.dp)
+                    .padding(start = 16.dp, end = 16.dp, top = 190.dp)
                     .fillMaxWidth(),
             ) {
                 Column(Modifier.padding(16.dp)) {
@@ -440,4 +577,17 @@ private fun rememberMapViewWithLifecycle(): MapView {
         onDispose { lifecycle.removeObserver(observer) }
     }
     return mapView
+}
+
+private const val OFF_TRACK_M = 100.0
+
+private fun compass(bearing: Float): String =
+    listOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")[(((bearing % 360) + 360) % 360 / 45f + 0.5f).toInt() % 8]
+
+private fun Context.buzz() {
+    @Suppress("DEPRECATION")
+    val v = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator ?: return
+    if (Build.VERSION.SDK_INT >= 26) {
+        v.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 400, 200, 400), -1))
+    }
 }
