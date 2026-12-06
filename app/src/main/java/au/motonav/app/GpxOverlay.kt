@@ -59,7 +59,10 @@ fun Style.showGpx(gpx: GpxData) {
     )
     addLayer(
         CircleLayer(GPX_WAYPOINT_LAYER, "gpx-wpts").withProperties(
-            PropertyFactory.circleRadius(7f),
+            PropertyFactory.circleRadius(
+                Expression.interpolate(Expression.linear(), Expression.zoom(),
+                    Expression.stop(7, 2.5f), Expression.stop(11, 5f), Expression.stop(14, 8f)),
+            ),
             PropertyFactory.circleColor("#ffd400"),
             PropertyFactory.circleStrokeColor("#222222"),
             PropertyFactory.circleStrokeWidth(2f),

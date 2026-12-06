@@ -283,19 +283,27 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             if (!headingUp && !navMode) m.animateCamera(CameraUpdateFactory.bearingTo(0.0))
             return@LaunchedEffect
         }
+        val cam = m.cameraPosition
         if (navMode) {
-            lc.cameraMode = followMode(true, headingUp)
-            lc.zoomWhileTracking(16.0, 600)
-            lc.tiltWhileTracking(45.0, 600)
+            lc.cameraMode = followMode(true, headingUp, moving = isMoving(fix, simMode))
+            m.animateCamera(CameraUpdateFactory.newCameraPosition(
+                CameraPosition.Builder(cam).zoom(16.0).tilt(45.0).build()), 600)
         } else {
-            lc.tiltWhileTracking(0.0, 400)
-            if (headingUp) {
-                lc.cameraMode = followMode(false, true)
-            } else {
-                if (lc.cameraMode != CameraMode.NONE) lc.cameraMode = CameraMode.TRACKING
-                m.animateCamera(CameraUpdateFactory.bearingTo(0.0), 400)
-            }
+            // Leaving Nav: flat map, back out to a readable topo zoom.
+            m.animateCamera(CameraUpdateFactory.newCameraPosition(
+                CameraPosition.Builder(cam).tilt(0.0).zoom(minOf(cam.zoom, 14.0))
+                    .apply { if (!headingUp) bearing(0.0) }.build()), 500)
+            lc.cameraMode = if (headingUp) followMode(false, true, moving = isMoving(fix, simMode))
+            else if (lc.cameraMode != CameraMode.NONE) CameraMode.TRACKING else CameraMode.NONE
         }
+    }
+
+    // Heading-up while standing still uses the phone's compass; once moving, the GPS course.
+    val moving = isMoving(fix, simMode)
+    LaunchedEffect(moving, navMode, headingUp) {
+        val lc = map?.locationComponent ?: return@LaunchedEffect
+        if (!lc.isLocationComponentActivated || !(navMode || headingUp)) return@LaunchedEffect
+        if (lc.cameraMode != CameraMode.NONE) lc.cameraMode = followMode(navMode, headingUp, moving)
     }
 
     // Background topo download: a corridor along the visible tracks and the active route.
@@ -482,7 +490,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                             maxLines = 2,
                         )
                     }
-                    TextButton(onClick = { activeRoute = null; simRunning = false; navMode = false }) {
+                    TextButton(onClick = { activeRoute = null; simRunning = false; navMode = false; simMode = false; fix = null }) {
                         Text("End", color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -700,11 +708,12 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             }
         }
 
-        // Zoom buttons, right side, middle.
+        // Zoom buttons, right side, above REC.
         Column(
             modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 12.dp, top = 120.dp),
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 20.dp, bottom = fabSize + 104.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             listOf("+" to 1.0, "−" to -1.0).forEach { (label, dz) ->
@@ -818,7 +827,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = fabSize + 44.dp),
+                    .padding(bottom = fabSize + 104.dp),
                 shape = RoundedCornerShape(28.dp),
                 shadowElevation = 4.dp,
                 color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -995,8 +1004,15 @@ private fun MapLibreMap.enableLocation(context: Context, style: Style, useGps: B
 }
 
 /** Nav mode and heading-up both turn the map with the direction of travel. */
-private fun followMode(navMode: Boolean, headingUp: Boolean): Int =
-    if (navMode || headingUp) CameraMode.TRACKING_GPS else CameraMode.TRACKING
+private fun followMode(navMode: Boolean, headingUp: Boolean, moving: Boolean = true): Int = when {
+    !(navMode || headingUp) -> CameraMode.TRACKING
+    moving -> CameraMode.TRACKING_GPS
+    else -> CameraMode.TRACKING_COMPASS
+}
+
+/** Simulated fixes always count as moving; real GPS needs a course and some speed. */
+private fun isMoving(fix: Location?, simMode: Boolean): Boolean =
+    simMode || (fix != null && fix.hasBearing() && fix.speed > 2f)
 
 private fun Context.hasLocationPermission(): Boolean =
     ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
