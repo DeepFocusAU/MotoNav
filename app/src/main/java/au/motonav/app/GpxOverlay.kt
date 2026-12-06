@@ -1,0 +1,116 @@
+package au.motonav.app
+
+import android.content.Context
+import android.net.Uri
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.Feature
+import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.LineString
+import org.maplibre.geojson.Point
+import java.io.File
+
+const val GPX_WAYPOINT_LAYER = "gpx-wpt-circles"
+
+private val TRACK_COLOURS = listOf("#e6007e", "#0057e7", "#f28c00", "#008744", "#7b2cbf", "#d62d20")
+
+/** Draws imported GPX tracks and waypoints on top of the base layer. Call after every style load. */
+fun Style.showGpx(gpx: GpxData) {
+    listOf("gpx-wpt-labels", GPX_WAYPOINT_LAYER, "gpx-track-line", "gpx-track-casing").forEach { removeLayer(it) }
+    listOf("gpx-tracks", "gpx-wpts").forEach { removeSource(it) }
+
+    val trackFeatures = gpx.tracks.mapIndexed { i, t ->
+        Feature.fromGeometry(LineString.fromLngLats(t.points.map { Point.fromLngLat(it.lon, it.lat) })).apply {
+            addStringProperty("name", t.name)
+            addStringProperty("colour", TRACK_COLOURS[i % TRACK_COLOURS.size])
+        }
+    }
+    val wptFeatures = gpx.waypoints.map { w ->
+        Feature.fromGeometry(Point.fromLngLat(w.point.lon, w.point.lat)).apply {
+            addStringProperty("name", w.name)
+            addStringProperty("desc", w.desc)
+        }
+    }
+    addSource(GeoJsonSource("gpx-tracks", FeatureCollection.fromFeatures(trackFeatures)))
+    addSource(GeoJsonSource("gpx-wpts", FeatureCollection.fromFeatures(wptFeatures)))
+
+    addLayer(
+        LineLayer("gpx-track-casing", "gpx-tracks").withProperties(
+            PropertyFactory.lineColor("#ffffff"),
+            PropertyFactory.lineWidth(8f),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+        )
+    )
+    addLayer(
+        LineLayer("gpx-track-line", "gpx-tracks").withProperties(
+            PropertyFactory.lineColor(Expression.get("colour")),
+            PropertyFactory.lineWidth(4.5f),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+        )
+    )
+    addLayer(
+        CircleLayer(GPX_WAYPOINT_LAYER, "gpx-wpts").withProperties(
+            PropertyFactory.circleRadius(7f),
+            PropertyFactory.circleColor("#ffd400"),
+            PropertyFactory.circleStrokeColor("#222222"),
+            PropertyFactory.circleStrokeWidth(2f),
+        )
+    )
+    addLayer(
+        SymbolLayer("gpx-wpt-labels", "gpx-wpts").withProperties(
+            PropertyFactory.textField(Expression.get("name")),
+            PropertyFactory.textFont(arrayOf("Noto Sans Bold")),
+            PropertyFactory.textSize(12f),
+            PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
+            PropertyFactory.textOffset(arrayOf(0f, 0.9f)),
+            PropertyFactory.textHaloColor("#ffffff"),
+            PropertyFactory.textHaloWidth(1.5f),
+            PropertyFactory.textOptional(true),
+        ).withProperties(PropertyFactory.textAllowOverlap(false))
+            .apply { minZoom = 11f }
+    )
+}
+
+fun MapLibreMap.zoomTo(gpx: GpxData) {
+    val pts = gpx.allPoints
+    if (pts.isEmpty()) return
+    if (pts.size == 1) {
+        animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(pts[0].lat, pts[0].lon), 13.0))
+        return
+    }
+    val b = LatLngBounds.Builder()
+    pts.forEach { b.include(LatLng(it.lat, it.lon)) }
+    animateCamera(CameraUpdateFactory.newLatLngBounds(b.build(), 120))
+}
+
+/** Keeps the last imported GPX so it is still on the map after a restart. */
+object GpxStore {
+    private fun file(ctx: Context) = File(ctx.filesDir, "last.gpx")
+
+    fun import(ctx: Context, uri: Uri): GpxData {
+        val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: error("Can't open that file")
+        val gpx = GpxParser.parse(bytes.inputStream())
+        if (gpx.tracks.isEmpty() && gpx.waypoints.isEmpty()) error("No tracks or waypoints in that file")
+        file(ctx).writeBytes(bytes)
+        return gpx
+    }
+
+    fun load(ctx: Context): GpxData? = runCatching {
+        file(ctx).takeIf { it.exists() }?.inputStream()?.use { GpxParser.parse(it) }
+    }.getOrNull()
+
+    fun clear(ctx: Context) { file(ctx).delete() }
+}

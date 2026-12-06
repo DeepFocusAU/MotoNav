@@ -37,6 +37,7 @@ enum class BaseLayer(
     fun styleJson(): String = """
         {
           "version": 8,
+          "glyphs": "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
           "sources": {
             "base": {
               "type": "raster",
