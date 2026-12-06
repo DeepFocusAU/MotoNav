@@ -41,7 +41,7 @@ fun Style.showGpx(gpx: GpxData) {
     addSource(GeoJsonSource("gpx-tracks", FeatureCollection.fromFeatures(trackFeatures)))
     addSource(GeoJsonSource("gpx-wpts", FeatureCollection.fromFeatures(wptFeatures)))
 
-    addLayer(
+    addOverlay(
         LineLayer("gpx-track-casing", "gpx-tracks").withProperties(
             PropertyFactory.lineColor("#ffffff"),
             PropertyFactory.lineWidth(8f),
@@ -49,7 +49,7 @@ fun Style.showGpx(gpx: GpxData) {
             PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
         )
     )
-    addLayer(
+    addOverlay(
         LineLayer("gpx-track-line", "gpx-tracks").withProperties(
             PropertyFactory.lineColor(Expression.get("colour")),
             PropertyFactory.lineWidth(4.5f),
@@ -57,7 +57,7 @@ fun Style.showGpx(gpx: GpxData) {
             PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
         )
     )
-    addLayer(
+    addOverlay(
         CircleLayer(GPX_WAYPOINT_LAYER, "gpx-wpts").withProperties(
             PropertyFactory.circleRadius(
                 Expression.interpolate(Expression.linear(), Expression.zoom(),
@@ -68,7 +68,7 @@ fun Style.showGpx(gpx: GpxData) {
             PropertyFactory.circleStrokeWidth(2f),
         )
     )
-    addLayer(
+    addOverlay(
         SymbolLayer("gpx-wpt-labels", "gpx-wpts").withProperties(
             PropertyFactory.textField(Expression.get("name")),
             PropertyFactory.textFont(arrayOf("Noto Sans Bold")),
@@ -105,7 +105,7 @@ fun Style.showRecording(points: List<RecPoint>) {
     val src = getSourceAs<GeoJsonSource>("rec-track")
     if (src != null) { src.setGeoJson(fc); return }
     addSource(GeoJsonSource("rec-track", fc))
-    addLayer(
+    addOverlay(
         LineLayer("rec-track-line", "rec-track").withProperties(
             PropertyFactory.lineColor("#ff2d2d"),
             PropertyFactory.lineWidth(5f),
@@ -134,7 +134,7 @@ fun Style.showRoute(points: List<GpxPoint>?) {
     if (getLayer("gpx-track-casing") != null) {
         addLayerBelow(casing, "gpx-track-casing"); addLayerBelow(line, "gpx-track-casing")
     } else {
-        addLayer(casing); addLayer(line)
+        addOverlay(casing); addOverlay(line)
     }
 }
 
@@ -145,7 +145,7 @@ fun Style.showPin(lat: Double?, lon: Double?) {
     val src = getSourceAs<GeoJsonSource>("pin")
     if (src != null) { src.setGeoJson(fc); return }
     addSource(GeoJsonSource("pin", fc))
-    addLayer(
+    addOverlay(
         CircleLayer("pin-dot", "pin").withProperties(
             PropertyFactory.circleRadius(9f),
             PropertyFactory.circleColor("#e53935"),
@@ -163,7 +163,7 @@ fun Style.showMeasure(points: List<GpxPoint>?) {
     val src = getSourceAs<GeoJsonSource>("measure")
     if (src != null) { src.setGeoJson(fc); return }
     addSource(GeoJsonSource("measure", fc))
-    addLayer(
+    addOverlay(
         LineLayer("measure-line", "measure").withProperties(
             PropertyFactory.lineColor("#ff6d00"),
             PropertyFactory.lineWidth(4f),
@@ -171,4 +171,10 @@ fun Style.showMeasure(points: List<GpxPoint>?) {
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
         )
     )
+}
+
+/** Add a map overlay under the "you are here" puck, so routes and waypoints never hide your position. */
+internal fun Style.addOverlay(layer: org.maplibre.android.style.layers.Layer) {
+    val puck = layers.firstOrNull { it.id.contains("location") }
+    if (puck != null) addLayerBelow(layer, puck.id) else addLayer(layer)
 }

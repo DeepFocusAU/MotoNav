@@ -87,6 +87,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
@@ -724,6 +726,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             color: Color = MaterialTheme.colorScheme.surface,
             contentColor: Color = MaterialTheme.colorScheme.onSurface,
             size: androidx.compose.ui.unit.Dp = BUTTON_SIZE,
+            label: String? = null,
             content: @Composable () -> Unit,
         ) = Surface(
             onClick = onClick,
@@ -731,7 +734,9 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             color = color,
             contentColor = contentColor,
             shadowElevation = 3.dp,
-            modifier = Modifier.size(size),
+            modifier = Modifier.size(size).then(
+                if (label != null) Modifier.semantics { contentDescription = label } else Modifier
+            ),
         ) { Box(contentAlignment = Alignment.Center) { content() } }
 
         // Top right: the live compass, and the background download indicator under it.
@@ -744,7 +749,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             // The needle points north. Tap to switch north-up / heading-up.
-            RoundButton(onClick = { headingUp = !headingUp }) {
+            RoundButton(onClick = { headingUp = !headingUp }, label = if (headingUp) "Compass, heading up. Tap for north up" else "Compass, north up. Tap for heading up") {
                 CompassNeedle(bearing.toFloat())
             }
             // Heading under the compass: your course when moving, otherwise which way the map faces.
@@ -809,13 +814,14 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     map?.animateCamera(CameraUpdateFactory.zoomBy(dz), 250)
                 }
             }
-            RoundButton(onClick = { zoom(1.0) }) { PlusGlyph(MaterialTheme.colorScheme.onSurface) }
-            RoundButton(onClick = { zoom(-1.0) }) { PlusGlyph(MaterialTheme.colorScheme.onSurface, minus = true) }
+            RoundButton(onClick = { zoom(1.0) }, label = "Zoom in") { PlusGlyph(MaterialTheme.colorScheme.onSurface) }
+            RoundButton(onClick = { zoom(-1.0) }, label = "Zoom out") { PlusGlyph(MaterialTheme.colorScheme.onSurface, minus = true) }
             val modeButton: @Composable () -> Unit = {
                 RoundButton(
                     onClick = { navMode = !navMode },
                     color = if (navMode) Color(0xFF1565C0) else MaterialTheme.colorScheme.surface,
                     contentColor = if (navMode) Color.White else MaterialTheme.colorScheme.onSurface,
+                    label = if (navMode) "Turn-by-turn view. Tap for map view" else "Map view. Tap for turn-by-turn view",
                 ) { Text(if (navMode) "NAV" else "MAP", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
             }
             val gearButton: @Composable () -> Unit = {

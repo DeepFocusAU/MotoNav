@@ -4,6 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -23,7 +25,7 @@ fun PlusGlyph(color: Color, size: Dp = 22.dp, minus: Boolean = false) = Canvas(M
 }
 
 @Composable
-fun PauseGlyph(color: Color, size: Dp = 22.dp) = Canvas(Modifier.size(size)) {
+fun PauseGlyph(color: Color, size: Dp = 22.dp) = Canvas(Modifier.size(size).semantics { contentDescription = "Pause" }) {
     val w = this.size.width
     val stroke = w * 0.22f
     drawLine(color, Offset(w * 0.32f, w * 0.18f), Offset(w * 0.32f, w * 0.82f), stroke, StrokeCap.Round)
@@ -80,7 +82,9 @@ fun TurnArrow(type: Int, color: Color, size: Dp = 44.dp) = Canvas(Modifier.size(
 
 /** Eye (shown) or eye with a slash (hidden), for show/hide toggles. */
 @Composable
-fun EyeGlyph(visible: Boolean, color: Color, size: Dp = 24.dp) = Canvas(Modifier.size(size)) {
+fun EyeGlyph(visible: Boolean, color: Color, size: Dp = 24.dp) = Canvas(
+    Modifier.size(size).semantics { contentDescription = if (visible) "Shown on map. Tap to hide" else "Hidden. Tap to show on map" }
+) {
     val w = this.size.width
     val stroke = w * 0.09f
     val c = if (visible) color else color.copy(alpha = 0.45f)
@@ -97,7 +101,7 @@ fun EyeGlyph(visible: Boolean, color: Color, size: Dp = 24.dp) = Canvas(Modifier
 
 /** Ruler, for the measure tool. */
 @Composable
-fun RulerGlyph(color: Color, size: Dp = 24.dp) = Canvas(Modifier.size(size)) {
+fun RulerGlyph(color: Color, size: Dp = 24.dp) = Canvas(Modifier.size(size).semantics { contentDescription = "Measure distance" }) {
     val w = this.size.width
     val stroke = w * 0.08f
     rotate(-45f) {
