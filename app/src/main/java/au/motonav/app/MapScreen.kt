@@ -586,7 +586,8 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                         Text(
                             nm?.second?.instruction ?: "Head to the route",
                             style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
+                            lineHeight = 17.sp,
+                            maxLines = 2,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         )
                         progress?.let { p ->
@@ -594,7 +595,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                             val arrive = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
                                 .format(java.util.Date(System.currentTimeMillis() + (remainingSec * 1000).toLong()))
                             Text(
-                                "%.0f km · %s · %s".format(p.remainingM / 1000, formatDuration(remainingSec), arrive),
+                                "%.0f km · %s · %s".format(p.remainingM / 1000, formatDuration(remainingSec).replace(" min", "m").replace(" h ", "h "), arrive),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = Color.White.copy(alpha = 0.9f),
                                 maxLines = 1,
@@ -603,6 +604,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     }
                     androidx.compose.material3.IconButton(
                         onClick = { activeRoute = null; simRunning = false; navMode = false; simMode = false; fix = null },
+                        modifier = Modifier.size(36.dp),
                     ) { Icon(Icons.Filled.Close, contentDescription = "End route", tint = Color.White) }
                 }
             }
