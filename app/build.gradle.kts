@@ -13,8 +13,8 @@ android {
         // Galaxy Note 10 ships Android 9 (API 28) and updates to Android 12 (API 31).
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.6.0-dev"
+        versionCode = 9
+        versionName = "0.7.0-dev"
     }
 
     signingConfigs {
@@ -37,11 +37,14 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
     buildFeatures {
         compose = true
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 
@@ -59,4 +62,5 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
 
     implementation("org.maplibre.gl:android-sdk:11.8.0")
+    implementation("io.github.rallista:valhalla-mobile:0.6.6")
 }

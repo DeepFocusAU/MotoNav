@@ -9,6 +9,8 @@ data class TrackProgress(
     val remainingM: Double,
     /** Index of the nearest segment. */
     val segment: Int,
+    /** Distance along the track from its start, metres. */
+    val alongM: Double = 0.0,
 )
 
 /** Projects a position onto a track to tell the rider how far off it they are and how far is left. */
@@ -18,6 +20,9 @@ class TrackFollower(val track: GpxTrack) {
         for (i in 1 until pts.size) c[i] = c[i - 1] + TrackSimulator.distanceM(pts[i - 1], pts[i])
     }
     val totalM get() = cumulative.last()
+
+    /** Distance along the track to point [i], metres. */
+    fun alongAt(i: Int): Double = cumulative[i.coerceIn(0, cumulative.size - 1)]
 
     fun progress(lat: Double, lon: Double): TrackProgress {
         // Local equirectangular projection around the rider: accurate enough at these distances.
@@ -37,6 +42,6 @@ class TrackFollower(val track: GpxTrack) {
             if (d2 < best) { best = d2; bestSeg = i; bestT = t }
         }
         val along = cumulative[bestSeg - 1] + (cumulative[bestSeg] - cumulative[bestSeg - 1]) * bestT
-        return TrackProgress(Math.sqrt(best), totalM - along, bestSeg)
+        return TrackProgress(Math.sqrt(best), totalM - along, bestSeg, along)
     }
 }

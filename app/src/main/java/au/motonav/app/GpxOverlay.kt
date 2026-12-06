@@ -111,3 +111,26 @@ fun Style.showRecording(points: List<RecPoint>) {
         )
     )
 }
+
+/** Draws the active route as a thick blue line under the GPX tracks. */
+fun Style.showRoute(points: List<GpxPoint>?) {
+    val fc = if (points != null && points.size >= 2) {
+        FeatureCollection.fromFeature(Feature.fromGeometry(LineString.fromLngLats(points.map { Point.fromLngLat(it.lon, it.lat) })))
+    } else FeatureCollection.fromFeatures(emptyList())
+    val src = getSourceAs<GeoJsonSource>("route")
+    if (src != null) { src.setGeoJson(fc); return }
+    addSource(GeoJsonSource("route", fc))
+    val casing = LineLayer("route-casing", "route").withProperties(
+        PropertyFactory.lineColor("#ffffff"), PropertyFactory.lineWidth(11f),
+        PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+    )
+    val line = LineLayer("route-line", "route").withProperties(
+        PropertyFactory.lineColor("#1565c0"), PropertyFactory.lineWidth(7f),
+        PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+    )
+    if (getLayer("gpx-track-casing") != null) {
+        addLayerBelow(casing, "gpx-track-casing"); addLayerBelow(line, "gpx-track-casing")
+    } else {
+        addLayer(casing); addLayer(line)
+    }
+}

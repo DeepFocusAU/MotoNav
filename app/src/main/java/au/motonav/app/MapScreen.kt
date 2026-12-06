@@ -11,6 +11,7 @@ import android.location.LocationManager
 import android.os.Build
 import android.os.Looper
 import android.os.VibrationEffect
+import android.speech.tts.TextToSpeech
 import android.os.Vibrator
 import android.net.Uri
 import android.widget.Toast
@@ -58,6 +59,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.geojson.Point
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -94,6 +99,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     var showLibrary by remember { mutableStateOf(false) }
     var zoomTarget by remember { mutableStateOf<GpxData?>(null) }
     var selectedWpt by remember { mutableStateOf<WaypointInfo?>(null) }
+    var selectedWptLatLng by remember { mutableStateOf<LatLng?>(null) }
 
     // Simulator: ride along a GPX track instead of using the real GPS.
     var simMode by remember { mutableStateOf(false) }
@@ -102,13 +108,19 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     var simSpeedKmh by remember { mutableStateOf(60) }
     var simDistanceM by remember { mutableStateOf(0.0) }
     var showTrackPicker by remember { mutableStateOf(false) }
-    val simulator = remember(gpx, simTrackIndex) {
-        gpx?.tracks?.getOrNull(simTrackIndex)?.let { TrackSimulator(it) }
+    // Turn-by-turn route, when one is active. It takes over from the GPX track for following and SIM.
+    var activeRoute by remember { mutableStateOf<RouteResult?>(null) }
+    var routeDest by remember { mutableStateOf<LatLng?>(null) }
+    var routeProfile by remember { mutableStateOf(RouteProfile.GRAVEL) }
+    var routing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    val activeTrack = remember(gpx, simTrackIndex, activeRoute) {
+        activeRoute?.track ?: gpx?.tracks?.getOrNull(simTrackIndex)
     }
+    val simulator = remember(activeTrack) { activeTrack?.let { TrackSimulator(it) } }
     // The track being followed (the same one the simulator rides).
-    val follower = remember(gpx, simTrackIndex) {
-        gpx?.tracks?.getOrNull(simTrackIndex)?.let { TrackFollower(it) }
-    }
+    val follower = remember(activeTrack) { activeTrack?.let { TrackFollower(it) } }
     var followTrack by remember { mutableStateOf(true) }
 
     // Latest position, from GPS or the simulator: drives the dashboard.
@@ -121,6 +133,11 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     var savedAreas by remember { mutableStateOf<List<SavedArea>>(emptyList()) }
     var downloadStatus by remember { mutableStateOf<String?>(null) }
     fun refreshAreas() = offline.list { savedAreas = it }
+
+    // Voice prompts.
+    val tts = remember { TextToSpeech(context) { } }
+    DisposableEffect(Unit) { onDispose { tts.shutdown() } }
+    val announced = remember(activeRoute) { mutableSetOf<String>() }
 
     fun importGpx(uri: Uri) {
         runCatching { library.importUri(uri, items) }
@@ -163,6 +180,29 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     Manifest.permission.ACCESS_COARSE_LOCATION,
                 )
             )
+        }
+    }
+
+    fun startRoute(dest: LatLng, profile: RouteProfile, reroute: Boolean = false) {
+        if (!Router.available(context)) {
+            Toast.makeText(context, "No offline routing data on this phone yet", Toast.LENGTH_LONG).show()
+            return
+        }
+        val from = fix?.let { GpxPoint(it.latitude, it.longitude) }
+            ?: map?.cameraPosition?.target?.let { GpxPoint(it.latitude, it.longitude) }
+            ?: return
+        routing = true
+        scope.launch {
+            runCatching { Router.route(context, from, GpxPoint(dest.latitude, dest.longitude), profile) }
+                .onSuccess { r ->
+                    activeRoute = r
+                    followTrack = true
+                    simRunning = false
+                    if (!reroute) zoomTarget = GpxData("", listOf(r.track), emptyList())
+                    if (reroute) tts.speak("Rerouting", TextToSpeech.QUEUE_FLUSH, null, "reroute")
+                }
+                .onFailure { Toast.makeText(context, "Couldn't find a route: ${it.message}", Toast.LENGTH_LONG).show() }
+            routing = false
         }
     }
 
@@ -230,6 +270,11 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         onDispose { lm.removeUpdates(listener) }
     }
 
+    // Draw the active route.
+    LaunchedEffect(style, activeRoute) {
+        style?.showRoute(activeRoute?.points)
+    }
+
     // Draw the ride being recorded.
     LaunchedEffect(style, rec.points.size) {
         style?.showRecording(rec.points)
@@ -243,6 +288,27 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     val offTrack = (progress?.offTrackM ?: 0.0) > OFF_TRACK_M
     LaunchedEffect(offTrack) {
         if (offTrack) context.buzz()
+    }
+
+    // Turn-by-turn: the next manoeuvre ahead, voice prompts, and rerouting when off the route.
+    val route = activeRoute
+    val nextManeuver = remember(progress, route) {
+        if (route == null || progress == null || follower == null) null
+        else route.maneuvers.withIndex().firstOrNull { (_, m) -> follower.alongAt(m.beginIndex) > progress.alongM + 5 }
+            ?.let { (i, m) -> Triple(i, m, follower.alongAt(m.beginIndex) - progress.alongM) }
+    }
+    LaunchedEffect(nextManeuver?.first, nextManeuver?.third?.let { (it / 50).toInt() }) {
+        val (i, m, d) = nextManeuver ?: return@LaunchedEffect
+        if (d < 600 && d > 150 && announced.add("far$i")) {
+            tts.speak("In %d metres, %s".format(((d / 100).toInt() * 100).coerceAtLeast(100), m.verbal), TextToSpeech.QUEUE_FLUSH, null, "far$i")
+        } else if (d <= 90 && announced.add("now$i")) {
+            tts.speak(m.verbal, TextToSpeech.QUEUE_FLUSH, null, "now$i")
+        }
+    }
+    LaunchedEffect(offTrack, route) {
+        if (route == null || !offTrack || routing) return@LaunchedEffect
+        delay(8000)  // still off the route after 8 s: work out a new one
+        route.points.lastOrNull()?.let { startRoute(LatLng(it.lat, it.lon), route.profile, reroute = true) }
     }
 
     // Simulator clock: 4 fixes a second while playing.
@@ -267,6 +333,8 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Scale touch targets for wider screens; the Note 10 (412 dp wide) uses the base size.
         val fabSize = if (maxWidth > 600.dp) 72.dp else 64.dp
+        // Controls under the top bar move down while the turn-by-turn banner is showing.
+        val top = if (activeRoute != null) 132.dp else 72.dp
 
         AndroidView(
             factory = {
@@ -282,6 +350,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                                     android.graphics.RectF(pt.x - 40, pt.y - 40, pt.x + 40, pt.y + 40),
                                     GPX_WAYPOINT_LAYER,
                                 ).firstOrNull()
+                            selectedWptLatLng = (hit?.geometry() as? Point)?.let { LatLng(it.latitude(), it.longitude()) }
                             selectedWpt = hit?.let {
                                 WaypointInfo(
                                     it.getStringProperty("name") ?: "",
@@ -290,6 +359,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                             }
                             hit != null
                         }
+                        m.addOnMapLongClickListener { latLng -> routeDest = latLng; true }
                         map = m
                     }
                 }
@@ -356,13 +426,78 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             icon = {},
         )
 
+        // Turn-by-turn banner over the top bar.
+        activeRoute?.let { r ->
+            Card(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(8.dp)
+                    .fillMaxWidth(),
+                colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF1565C0), contentColor = Color.White),
+            ) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        val nm = nextManeuver
+                        Text(
+                            nm?.let { formatDistance(it.third) } ?: "%.1f km".format(r.lengthKm),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            nm?.second?.instruction ?: "Route ready (${r.profile.label}), %.0f min".format(r.timeSec / 60),
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 2,
+                        )
+                    }
+                    TextButton(onClick = { activeRoute = null; simRunning = false }) {
+                        Text("End", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // Route here: pick a profile, then go.
+        routeDest?.let { dest ->
+            AlertDialog(
+                onDismissRequest = { routeDest = null },
+                title = { Text("Route here") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            if (Router.available(context)) "Offline motorcycle route from " + (if (fix != null) "your position" else "the map centre") + "."
+                            else "This phone has no offline routing data yet.",
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            RouteProfile.entries.forEach { p ->
+                                FilterChip(selected = routeProfile == p, onClick = { routeProfile = p }, label = { Text(p.label) })
+                            }
+                        }
+                        Text(
+                            when (routeProfile) {
+                                RouteProfile.TAR -> "Sealed roads, avoids dirt."
+                                RouteProfile.GRAVEL -> "Happy on gravel, avoids highways."
+                                RouteProfile.ADVENTURE -> "Prefers tracks and fire trails, no highways."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        if (routing) Text("Working it out…", fontWeight = FontWeight.Bold)
+                    }
+                },
+                confirmButton = {
+                    TextButton(enabled = !routing, onClick = { startRoute(dest, routeProfile); routeDest = null }) { Text("Go") }
+                },
+                dismissButton = { TextButton(onClick = { routeDest = null }) { Text("Cancel") } },
+            )
+        }
+
         // Ride dashboard, top left under the layer chips. Tap it to pick the track to follow.
         Surface(
             onClick = { if ((gpx?.tracks?.size ?: 0) > 0) showTrackPicker = true },
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .statusBarsPadding()
-                .padding(top = 72.dp, start = 12.dp),
+                .padding(top = top, start = 12.dp),
             shape = RoundedCornerShape(16.dp),
             shadowElevation = 3.dp,
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
@@ -453,7 +588,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
-                .padding(top = 72.dp, end = 12.dp),
+                .padding(top = top, end = 12.dp),
             shape = RoundedCornerShape(20.dp),
             color = if (simMode) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surface,
             shadowElevation = 3.dp,
@@ -472,7 +607,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
-                .padding(top = 124.dp, end = 12.dp),
+                .padding(top = top + 52.dp, end = 12.dp),
             shape = RoundedCornerShape(20.dp),
             shadowElevation = 3.dp,
         ) {
@@ -672,13 +807,16 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, top = 200.dp)
+                    .padding(start = 16.dp, end = 16.dp, top = top + 128.dp)
                     .fillMaxWidth(),
             ) {
                 Column(Modifier.padding(16.dp)) {
                     Text(w.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     if (w.desc.isNotBlank()) Text(w.desc, style = MaterialTheme.typography.bodyLarge)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        selectedWptLatLng?.let { ll ->
+                            TextButton(onClick = { selectedWpt = null; routeDest = ll }) { Text("Route here") }
+                        }
                         TextButton(onClick = { selectedWpt = null }) { Text("Close") }
                     }
                 }
@@ -743,3 +881,6 @@ private fun Context.buzz() {
 
 private fun Modifier.clickableIf(enabled: Boolean, onClick: () -> Unit): Modifier =
     if (enabled) this.clickable(onClick = onClick) else this
+
+private fun formatDistance(m: Double): String =
+    if (m >= 1000) "%.1f km".format(m / 1000) else "%d m".format(((m / 10).toInt() * 10).coerceAtLeast(10))
