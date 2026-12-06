@@ -91,7 +91,11 @@ data class WaypointInfo(val name: String, val desc: String)
 @Composable
 fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     val context = LocalContext.current
-    var layer by remember { mutableStateOf(BaseLayer.NSW_TOPO) }
+    val prefs = remember { context.getSharedPreferences("motonav", Context.MODE_PRIVATE) }
+    var layer by remember {
+        mutableStateOf(runCatching { BaseLayer.valueOf(prefs.getString("layer", null) ?: "") }.getOrDefault(BaseLayer.NSW_TOPO))
+    }
+    var showSettings by remember { mutableStateOf(false) }
     val library = remember { Library(context) }
     var items by remember { mutableStateOf(library.load()) }
     val gpx = remember(items) { items.visibleGpx() }
@@ -339,7 +343,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         // Scale touch targets for wider screens; the Note 10 (412 dp wide) uses the base size.
         val fabSize = if (maxWidth > 600.dp) 72.dp else 64.dp
         // Controls under the top bar move down while the turn-by-turn banner is showing.
-        val top = if (activeRoute != null) 132.dp else 72.dp
+        val top = if (activeRoute != null) 104.dp else 12.dp
 
         AndroidView(
             factory = {
@@ -371,32 +375,6 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             },
             modifier = Modifier.fillMaxSize(),
         )
-
-        // Layer switcher across the top, clear of the status bar / camera hole.
-        Surface(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(8.dp),
-            shape = RoundedCornerShape(24.dp),
-            tonalElevation = 3.dp,
-            shadowElevation = 3.dp,
-        ) {
-            Row(
-                modifier = Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                BaseLayer.entries.forEach { l ->
-                    FilterChip(
-                        selected = l == layer,
-                        onClick = { layer = l },
-                        label = { Text(l.label, style = MaterialTheme.typography.titleMedium) },
-                    )
-                }
-            }
-        }
 
         // Big, glove-friendly "centre on me" button, bottom right.
         FloatingActionButton(
@@ -496,7 +474,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             )
         }
 
-        // Ride dashboard, top left under the layer chips. Tap it to pick the track to follow.
+        // Ride dashboard, top left. Tap it to pick the track to follow.
         Surface(
             onClick = { if ((gpx?.tracks?.size ?: 0) > 0) showTrackPicker = true },
             modifier = Modifier
@@ -579,7 +557,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             )
         }
 
-        // SIM / LIVE switch, top right under the layer chips.
+        // SIM / LIVE switch, top right.
         Surface(
             onClick = {
                 if (!simMode && simulator == null) {
@@ -606,9 +584,9 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             )
         }
 
-        // Offline maps, under the SIM switch.
+        // Settings (map layer, offline maps), under the SIM switch.
         Surface(
-            onClick = { refreshAreas(); showOffline = true },
+            onClick = { showSettings = true },
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
@@ -617,10 +595,40 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             shadowElevation = 3.dp,
         ) {
             Text(
-                "⬇ Offline",
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
+                "⚙",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.headlineSmall,
+            )
+        }
+
+        if (showSettings) {
+            AlertDialog(
+                onDismissRequest = { showSettings = false },
+                title = { Text("Settings") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Map", style = MaterialTheme.typography.titleSmall)
+                        BaseLayer.entries.forEach { l ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable { layer = l; prefs.edit().putString("layer", l.name).apply() },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                androidx.compose.material3.RadioButton(
+                                    selected = layer == l,
+                                    onClick = { layer = l; prefs.edit().putString("layer", l.name).apply() },
+                                )
+                                Text(l.label, style = MaterialTheme.typography.bodyLarge)
+                            }
+                        }
+                        HorizontalDivider()
+                        TextButton(onClick = { showSettings = false; refreshAreas(); showOffline = true }) {
+                            Text("Offline maps…")
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Done") } },
             )
         }
 
