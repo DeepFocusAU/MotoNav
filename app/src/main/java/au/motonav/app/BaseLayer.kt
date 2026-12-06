@@ -15,6 +15,8 @@ enum class BaseLayer(
     /** Area the layer covers (west, south, east, north); tiles are only asked for inside it. */
     val bounds: DoubleArray,
     val note: String,
+    /** Below this zoom the layer isn't drawn (state topo turns to speckle when zoomed far out). */
+    val minZoom: Int = 0,
 ) {
     AUS_TOPO(
         label = "Australia Topo (Geoscience Australia)",
@@ -34,6 +36,7 @@ enum class BaseLayer(
         bulkOk = true,
         bounds = doubleArrayOf(140.99, -37.51, 153.64, -28.15),
         note = "NSW only, full topo detail. Free to download.",
+        minZoom = 9,
     ),
     QLD_TOPO(
         label = "QLD Topo",
@@ -82,6 +85,7 @@ enum class BaseLayer(
               "type": "raster",
               "tiles": ["${l.tileUrl}"],
               "tileSize": 256,
+              "minzoom": ${l.minZoom},
               "maxzoom": ${l.maxZoom},
               "bounds": [${l.bounds.joinToString(",")}],
               "attribution": "${l.attribution.replace("\"", "\\\"")}"

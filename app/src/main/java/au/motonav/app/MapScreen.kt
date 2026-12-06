@@ -766,6 +766,9 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     modifier = Modifier.padding(vertical = 2.dp),
                 )
             }
+            if (compactHeight) RoundButton(onClick = { showSettings = true }) {
+                Icon(Icons.Filled.Settings, contentDescription = "Settings")
+            }
             if (offlineStatus.queued > 0) {
                 Surface(
                     onClick = { showOffline = true },
@@ -831,12 +834,10 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     },
                 ) { Icon(Icons.Filled.LocationOn, contentDescription = "Centre on my location") }
             }
-            // On a short screen (e.g. a pop-up window above the dash) the rest go in a row along the bottom.
-            if (compactHeight) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { modeButton(); gearButton(); locButton() }
-            } else {
-                modeButton(); gearButton(); locButton()
-            }
+            // On a short screen (e.g. a pop-up window above the dash) settings moves up under the compass.
+            modeButton()
+            if (!compactHeight) gearButton()
+            locButton()
         }
 
         if (showOffline) {
@@ -1142,6 +1143,16 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 },
                 onCancel = { saveRouteOpen = false },
             )
+        }
+
+        // System Back closes the tool or card on screen instead of leaving the app.
+        androidx.activity.compose.BackHandler(enabled = pickingArea || measuring || place != null || (activeRoute != null && !navMode)) {
+            when {
+                pickingArea -> pickingArea = false
+                measuring -> { measuring = false; measureA = null; measureB = null }
+                place != null -> place = null
+                else -> { activeRoute = null; simRunning = false; followTrack = false }
+            }
         }
 
         // Download maps: a frame on the map; pan and zoom until it covers the area, pick a layer, download.
