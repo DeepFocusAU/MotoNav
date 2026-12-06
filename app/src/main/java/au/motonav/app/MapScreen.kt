@@ -118,6 +118,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     var place by remember { mutableStateOf<PlaceInfo?>(null) }
     var placeRouteStep by remember { mutableStateOf(false) }
     var metersPerPixel by remember { mutableStateOf(0.0) }
+    var lastGestureMs by remember { mutableStateOf(0L) }
 
     // Simulator: ride along a GPX track instead of using the real GPS.
     var simMode by remember { mutableStateOf(false) }
@@ -439,6 +440,11 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             if (!simRunning || !simMode) break  // switched off while we were waiting
             val loc = sim.step(0.25, simSpeedKmh.toDouble())
             lc.forceLocationUpdate(loc)
+            // Keep the map with the rider: if following dropped out (a zoom-to-track, a mode change),
+            // pick it up again, but leave the map alone for 8 s after the rider pans it by hand.
+            if (lc.cameraMode == CameraMode.NONE && System.currentTimeMillis() - lastGestureMs > 8000) {
+                lc.cameraMode = followMode(navMode, headingUp)
+            }
             fix = loc
             Recorder.add(loc)
             simDistanceM = sim.distanceM
@@ -487,6 +493,11 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                             placeRouteStep = false
                             true
                         }
+                        m.addOnMoveListener(object : MapLibreMap.OnMoveListener {
+                            override fun onMoveBegin(detector: org.maplibre.android.gestures.MoveGestureDetector) { lastGestureMs = System.currentTimeMillis() }
+                            override fun onMove(detector: org.maplibre.android.gestures.MoveGestureDetector) { lastGestureMs = System.currentTimeMillis() }
+                            override fun onMoveEnd(detector: org.maplibre.android.gestures.MoveGestureDetector) { lastGestureMs = System.currentTimeMillis() }
+                        })
                         m.addOnCameraMoveListener {
                             bearing = m.cameraPosition.bearing
                             metersPerPixel = m.projection.getMetersPerPixelAtLatitude(m.cameraPosition.target?.latitude ?: 0.0)
@@ -794,6 +805,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                         onClick = {
                             if (sim.finished) sim.reset()
                             simRunning = !simRunning
+                            lastGestureMs = 0L  // pressing play re-follows straight away
                             simBarVisible = true
                         },
                         shape = androidx.compose.foundation.shape.CircleShape,
