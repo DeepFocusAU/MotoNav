@@ -1,24 +1,23 @@
 package au.motonav.app
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
 import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.offline.OfflineManager
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.UUID
-import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.ConcurrentLinkedDeque
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.floor
@@ -26,165 +25,189 @@ import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.tan
 
-data class SavedArea(
-    val id: String,
-    val name: String,
-    val layer: String,
-    val north: Double, val south: Double, val east: Double, val west: Double,
-    val required: Long,
-    val completed: Long,
-    val bytes: Long,
-) {
-    val complete get() = completed >= required
-}
+data class OfflineStatus(
+    val active: Boolean = false,
+    val paused: Boolean = false,
+    val waitingForWifi: Boolean = false,
+    val queued: Int = 0,
+    val doneThisSession: Int = 0,
+    val savedTiles: Int = 0,
+    val savedBytes: Long = 0,
+    val current: String = "",
+)
 
 /**
- * Saves map tiles for an area so it works with no signal.
- *
- * MapLibre's own offline downloader can't load a style from a local file, so we fetch the tiles
- * ourselves and put them into MapLibre's tile cache under their normal URLs, with a long expiry.
- * The live map then finds them there when there's no network.
+ * Downloads NSW Topo tiles in the background, with no prompts: the area you look at, and a
+ * corridor along visible GPX tracks and the active route. Tiles go into MapLibre's tile cache
+ * under their normal URLs with a one-year expiry, so the map shows them with no signal.
  */
 class OfflineMaps(private val ctx: Context) {
     private val om = OfflineManager.getInstance(ctx)
-    private val index = File(ctx.filesDir, "offline-areas.json")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val lock = Mutex()
-    private var job: Job? = null
+    private val doneFile = File(ctx.filesDir, "offline-tiles.txt")
+    private val done: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+    private val queue = ConcurrentLinkedDeque<Pair<String, String>>()  // tile key, label
+    private val queuedKeys: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
+    private var worker: Job? = null
+    private val layer = BaseLayer.NSW_TOPO
+    private val prefs = ctx.getSharedPreferences("motonav", Context.MODE_PRIVATE)
+
+    private val _status = MutableStateFlow(OfflineStatus())
+    val status: StateFlow<OfflineStatus> = _status
+
+    var wifiOnly: Boolean
+        get() = prefs.getBoolean("offline_wifi_only", true)
+        set(v) { prefs.edit().putBoolean("offline_wifi_only", v).apply(); kick() }
+
+    var paused: Boolean
+        get() = prefs.getBoolean("offline_paused", false)
+        set(v) { prefs.edit().putBoolean("offline_paused", v).apply(); kick() }
 
     init {
         om.setMaximumAmbientCacheSize(CACHE_BYTES, object : OfflineManager.FileSourceCallback {
             override fun onSuccess() = Unit
             override fun onError(message: String) = Unit
         })
-    }
-
-    val downloading get() = job?.isActive == true
-
-    fun estimateTiles(b: LatLngBounds, minZ: Int, maxZ: Int): Long =
-        (minZ..maxZ).sumOf { z ->
-            val (x0, x1, y0, y1) = range(b.latitudeNorth, b.latitudeSouth, b.longitudeEast, b.longitudeWest, z)
-            (x1 - x0 + 1).toLong() * (y1 - y0 + 1).toLong()
+        scope.launch {
+            if (doneFile.exists()) doneFile.forEachLine { l -> if (l.isNotBlank()) done += l.substringBefore(' ') }
+            savedBytes = prefs.getLong("offline_bytes", 0)
+            publish()
         }
+    }
 
-    fun list(): List<SavedArea> = runCatching {
-        val a = JSONArray(index.readText())
-        (0 until a.length()).map { i ->
-            val o = a.getJSONObject(i)
-            SavedArea(
-                o.getString("id"), o.getString("name"), o.getString("layer"),
-                o.getDouble("n"), o.getDouble("s"), o.getDouble("e"), o.getDouble("w"),
-                o.getLong("required"), o.getLong("completed"), o.getLong("bytes"),
-            )
+    private var savedBytes = 0L
+    private var sessionDone = 0
+    private var current = ""
+
+    /** The area on screen, zoom 8 to 15, if it is a sensible size. */
+    fun enqueueView(b: LatLngBounds) {
+        if (estimate(b) > MAX_VIEW_TILES) return
+        for (z in MIN_ZOOM..MAX_ZOOM) {
+            val x0 = lonToX(b.longitudeWest, z); val x1 = lonToX(b.longitudeEast, z)
+            val y0 = latToY(b.latitudeNorth, z); val y1 = latToY(b.latitudeSouth, z)
+            for (x in x0..x1) for (y in y0..y1) add("$z/$x/$y", "map view")
         }
-    }.getOrDefault(emptyList())
-
-    private fun saveList(items: List<SavedArea>) {
-        val a = JSONArray()
-        items.forEach {
-            a.put(
-                JSONObject().put("id", it.id).put("name", it.name).put("layer", it.layer)
-                    .put("n", it.north).put("s", it.south).put("e", it.east).put("w", it.west)
-                    .put("required", it.required).put("completed", it.completed).put("bytes", it.bytes),
-            )
-        }
-        index.writeText(a.toString())
+        kick()
     }
 
-    private suspend fun update(area: SavedArea) = lock.withLock {
-        saveList(list().map { if (it.id == area.id) area else it })
-    }
-
-    /** Starts (or resumes) downloading. [onProgress] is called on the main thread. */
-    fun download(
-        layer: BaseLayer,
-        bounds: LatLngBounds,
-        name: String,
-        onProgress: (SavedArea) -> Unit,
-    ): SavedArea {
-        val area = SavedArea(
-            UUID.randomUUID().toString(), name, layer.name,
-            bounds.latitudeNorth, bounds.latitudeSouth, bounds.longitudeEast, bounds.longitudeWest,
-            estimateTiles(bounds, MIN_ZOOM, MAX_ZOOM), 0, 0,
-        )
-        saveList(list() + area)
-        run(area, onProgress)
-        return area
-    }
-
-    fun resume(area: SavedArea, onProgress: (SavedArea) -> Unit) = run(area, onProgress)
-
-    private fun run(start: SavedArea, onProgress: (SavedArea) -> Unit) {
-        job?.cancel()
-        val layer = BaseLayer.valueOf(start.layer)
-        job = scope.launch {
-            val done = AtomicLong(0)
-            val bytes = AtomicLong(0)
-            var area = start
-            val far = System.currentTimeMillis() + 365L * 24 * 3600 * 1000
-            val urls = sequence {
-                for (z in MIN_ZOOM..MAX_ZOOM) {
-                    val (x0, x1, y0, y1) = range(start.north, start.south, start.east, start.west, z)
-                    for (x in x0..x1) for (y in y0..y1) {
-                        yield(layer.tileUrl.replace("{z}", "$z").replace("{x}", "$x").replace("{y}", "$y"))
-                    }
-                }
-            }.toList()
-            // 4 parallel workers over the tile list.
-            val workers = (0 until 4).map { w ->
-                launch {
-                    var i = w
-                    while (i < urls.size && isActive) {
-                        val data = fetch(urls[i])
-                        if (data != null) {
-                            om.putResourceWithUrl(urls[i], data, System.currentTimeMillis(), far, "", false)
-                            bytes.addAndGet(data.size.toLong())
-                        }
-                        val n = done.incrementAndGet()
-                        if (n % 25 == 0L || n == urls.size.toLong()) {
-                            area = area.copy(completed = n, bytes = bytes.get(), required = urls.size.toLong())
-                            update(area)
-                            val snapshot = area
-                            withContext(Dispatchers.Main) { onProgress(snapshot) }
-                        }
-                        i += 4
-                    }
-                }
+    /** A corridor along a track: the tile under each point plus its neighbours, zoom 10 to 15. */
+    fun enqueueTrack(points: List<GpxPoint>, label: String) {
+        if (points.isEmpty()) return
+        for (z in 10..MAX_ZOOM) {
+            val keys = LinkedHashSet<String>()
+            points.forEach { p ->
+                val x = lonToX(p.lon, z); val y = latToY(p.lat, z)
+                val r = if (z >= 14) 1 else 0
+                for (dx in -r..r) for (dy in -r..r) keys += "$z/${x + dx}/${y + dy}"
             }
-            workers.forEach { it.join() }
+            keys.forEach { add(it, label) }
+        }
+        kick()
+    }
+
+    private fun add(key: String, label: String) {
+        if (key in done || !queuedKeys.add(key)) return
+        queue.add(key to label)
+    }
+
+    fun estimate(b: LatLngBounds): Long = (MIN_ZOOM..MAX_ZOOM).sumOf { z ->
+        (lonToX(b.longitudeEast, z) - lonToX(b.longitudeWest, z) + 1).toLong() *
+            (latToY(b.latitudeSouth, z) - latToY(b.latitudeNorth, z) + 1).toLong()
+    }
+
+    private fun canDownload(): Boolean {
+        if (paused) return false
+        if (!wifiOnly) return true
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }
+
+    private fun kick() {
+        publish()
+        if (worker?.isActive == true) return
+        worker = scope.launch {
+            val far = System.currentTimeMillis() + 365L * 24 * 3600 * 1000
+            while (isActive && queue.isNotEmpty()) {
+                if (!canDownload()) { publish(); delay(15_000); continue }
+                // Up to 4 tiles at a time.
+                val batch = (0 until 4).mapNotNull { queue.poll() }
+                val jobs = batch.map { (key, label) ->
+                    launch {
+                        current = label
+                        val (z, x, y) = key.split('/')
+                        val url = layer.tileUrl.replace("{z}", z).replace("{x}", x).replace("{y}", y)
+                        val data = fetch(url)
+                        if (data != null) {
+                            om.putResourceWithUrl(url, data, System.currentTimeMillis(), far, "", false)
+                            synchronized(this@OfflineMaps) {
+                                savedBytes += data.size
+                                sessionDone++
+                                done += key
+                                doneFile.appendText("$key\n")
+                            }
+                        }
+                        queuedKeys -= key
+                    }
+                }
+                jobs.forEach { it.join() }
+                if (sessionDone % 20 == 0) prefs.edit().putLong("offline_bytes", savedBytes).apply()
+                publish()
+            }
+            prefs.edit().putLong("offline_bytes", savedBytes).apply()
+            current = ""
+            publish()
         }
     }
+
+    private fun publish() {
+        _status.value = OfflineStatus(
+            active = worker?.isActive == true && queue.isNotEmpty() && canDownloadQuiet(),
+            paused = paused,
+            waitingForWifi = queue.isNotEmpty() && !paused && !canDownloadQuiet(),
+            queued = queue.size,
+            doneThisSession = sessionDone,
+            savedTiles = done.size,
+            savedBytes = savedBytes,
+            current = current,
+        )
+    }
+
+    private fun canDownloadQuiet() = runCatching { canDownload() }.getOrDefault(false)
 
     private fun fetch(url: String): ByteArray? {
-        repeat(3) {
+        repeat(3) { attempt ->
             runCatching {
                 val c = URL(url).openConnection() as HttpURLConnection
                 c.connectTimeout = 15000
                 c.readTimeout = 20000
                 c.setRequestProperty("User-Agent", "MotoNav/0.x (Android; offline map download)")
-                if (c.responseCode == 200) return c.inputStream.use { it.readBytes() }
-                if (c.responseCode == 404) return null
+                when (c.responseCode) {
+                    200 -> return c.inputStream.use { it.readBytes() }
+                    404 -> return null
+                }
             }
+            Thread.sleep(1000L * (attempt + 1))
         }
         return null
     }
 
-    fun delete(area: SavedArea) {
-        if (downloading) job?.cancel()
-        saveList(list().filter { it.id != area.id })
-        // Tiles stay in the cache until MapLibre evicts them; that's harmless.
+    fun clearSaved() {
+        queue.clear(); queuedKeys.clear(); done.clear()
+        doneFile.delete()
+        savedBytes = 0; sessionDone = 0
+        prefs.edit().putLong("offline_bytes", 0).apply()
+        om.clearAmbientCache(object : OfflineManager.FileSourceCallback {
+            override fun onSuccess() = Unit
+            override fun onError(message: String) = Unit
+        })
+        publish()
     }
 
-    private data class Range(val x0: Int, val x1: Int, val y0: Int, val y1: Int)
-
-    private fun range(n: Double, s: Double, e: Double, w: Double, z: Int) =
-        Range(lonToX(w, z), lonToX(e, z), latToY(n, z), latToY(s, z))
-
     companion object {
-        const val MAX_TILES = 60_000L
         const val MIN_ZOOM = 8
         const val MAX_ZOOM = 15
-        const val AVG_TILE_BYTES = 15_000L
+        const val MAX_VIEW_TILES = 20_000L
         const val CACHE_BYTES = 4L * 1024 * 1024 * 1024
 
         private fun lonToX(lon: Double, z: Int) = floor((lon + 180) / 360 * 2.0.pow(z)).toInt()

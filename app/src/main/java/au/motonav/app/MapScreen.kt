@@ -20,6 +20,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -58,12 +59,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.geojson.Point
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Modifier
@@ -130,21 +133,24 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     var fix by remember { mutableStateOf<Location?>(null) }
     val rec by Recorder.state.collectAsState()
 
-    // Offline map areas.
-    val offline = remember { OfflineMaps(context) }
-    var showOffline by remember { mutableStateOf(false) }
-    var savedAreas by remember { mutableStateOf<List<SavedArea>>(emptyList()) }
-    var downloadStatus by remember { mutableStateOf<String?>(null) }
-    fun refreshAreas() { savedAreas = offline.list() }
-    val onAreaProgress: (SavedArea) -> Unit = { a ->
-        downloadStatus = if (a.complete) "Saved: %.0f MB. Works with no signal.".format(a.bytes / 1e6)
-        else "Downloading %,d of %,d tiles (%.0f MB)".format(a.completed, a.required, a.bytes / 1e6)
-        refreshAreas()
-    }
-
-    // Voice prompts.
     val tts = remember { TextToSpeech(context) { } }
     DisposableEffect(Unit) { onDispose { tts.shutdown() } }
+    // Background offline maps.
+    val offline = remember { OfflineMaps(context) }
+    val offlineStatus by offline.status.collectAsState()
+    var showOffline by remember { mutableStateOf(false) }
+    var offlineWifiOnly by remember { mutableStateOf(offline.wifiOnly) }
+
+    // Map mode (free look, north up) or Nav mode (follows you, heading up, turn-by-turn).
+    var navMode by remember { mutableStateOf(false) }
+    var headingUp by remember { mutableStateOf(false) }
+    var bearing by remember { mutableStateOf(0.0) }
+    var audioOn by remember { mutableStateOf(prefs.getBoolean("audio", true)) }
+    fun setAudio(on: Boolean) { audioOn = on; prefs.edit().putBoolean("audio", on).apply(); if (!on) tts.stop() }
+    var showSimSettings by remember { mutableStateOf(false) }
+    var simBarVisible by remember { mutableStateOf(true) }
+
+    // Voice prompts.
     val announced = remember(activeRoute) { mutableSetOf<String>() }
 
     fun importGpx(uri: Uri) {
@@ -167,6 +173,10 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
 
     val openGpx = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { importGpx(it) }
+    }
+
+    fun say(text: String, id: String) {
+        if (audioOn && navMode) tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
     }
 
     LaunchedEffect(incomingGpx) {
@@ -207,7 +217,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     followTrack = true
                     simRunning = false
                     if (!reroute) zoomTarget = GpxData("", listOf(r.track), emptyList())
-                    if (reroute) tts.speak("Rerouting", TextToSpeech.QUEUE_FLUSH, null, "reroute")
+                    if (reroute) say("Rerouting", "reroute") else navMode = true
                 }
                 .onFailure { Toast.makeText(context, "Couldn't find a route: ${it.message}", Toast.LENGTH_LONG).show() }
             routing = false
@@ -215,6 +225,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     }
 
     val mapView = rememberMapViewWithLifecycle()
+    val currentLayer = rememberUpdatedState(layer)
 
     // (Re)load the style whenever the chosen base layer changes.
     LaunchedEffect(map, layer) {
@@ -247,7 +258,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         // Sit the rider in the lower-middle of the clear map area, above the bottom controls.
         val density = context.resources.displayMetrics.density
         m.moveCamera(
-            CameraUpdateFactory.paddingTo(0.0, 160.0 * density, 0.0, (if (simMode) 300.0 else 120.0) * density)
+            CameraUpdateFactory.paddingTo(0.0, 160.0 * density, 0.0, (if (simMode) 160.0 else 120.0) * density)
         )
         if (simMode) {
             m.enableLocation(context, s, useGps = false)
@@ -256,12 +267,42 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 m.locationComponent.forceLocationUpdate(loc)
                 fix = loc
             }
-            m.locationComponent.cameraMode = CameraMode.TRACKING_GPS
+            m.locationComponent.cameraMode = followMode(navMode, headingUp)
         } else if (hasLocation) {
             m.enableLocation(context, s, useGps = true)
-            // Back from the simulator: north up again.
-            m.animateCamera(CameraUpdateFactory.bearingTo(0.0))
+            m.locationComponent.cameraMode = followMode(navMode, headingUp)
+            if (!navMode && !headingUp) m.animateCamera(CameraUpdateFactory.bearingTo(0.0))
         }
+    }
+
+    // Map mode vs Nav mode, and north-up vs heading-up.
+    LaunchedEffect(navMode, headingUp, style) {
+        val m = map ?: return@LaunchedEffect
+        val lc = m.locationComponent
+        if (!lc.isLocationComponentActivated) {
+            if (!headingUp && !navMode) m.animateCamera(CameraUpdateFactory.bearingTo(0.0))
+            return@LaunchedEffect
+        }
+        if (navMode) {
+            lc.cameraMode = followMode(true, headingUp)
+            lc.zoomWhileTracking(16.0, 600)
+            lc.tiltWhileTracking(45.0, 600)
+        } else {
+            lc.tiltWhileTracking(0.0, 400)
+            if (headingUp) {
+                lc.cameraMode = followMode(false, true)
+            } else {
+                if (lc.cameraMode != CameraMode.NONE) lc.cameraMode = CameraMode.TRACKING
+                m.animateCamera(CameraUpdateFactory.bearingTo(0.0), 400)
+            }
+        }
+    }
+
+    // Background topo download: a corridor along the visible tracks and the active route.
+    LaunchedEffect(gpx, activeRoute, layer) {
+        if (layer != BaseLayer.NSW_TOPO) return@LaunchedEffect
+        gpx?.tracks?.forEach { offline.enqueueTrack(it.points, it.name) }
+        activeRoute?.let { offline.enqueueTrack(it.points, "Route") }
     }
 
     // Live GPS for the dashboard (the map dot has its own engine).
@@ -308,9 +349,9 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     LaunchedEffect(nextManeuver?.first, nextManeuver?.third?.let { (it / 50).toInt() }) {
         val (i, m, d) = nextManeuver ?: return@LaunchedEffect
         if (d < 600 && d > 150 && announced.add("far$i")) {
-            tts.speak("In %d metres, %s".format(((d / 100).toInt() * 100).coerceAtLeast(100), m.verbal), TextToSpeech.QUEUE_FLUSH, null, "far$i")
+            say("In %d metres, %s".format(((d / 100).toInt() * 100).coerceAtLeast(100), m.verbal), "far$i")
         } else if (d <= 90 && announced.add("now$i")) {
-            tts.speak(m.verbal, TextToSpeech.QUEUE_FLUSH, null, "now$i")
+            say(m.verbal, "now$i")
         }
     }
     LaunchedEffect(offTrack, route) {
@@ -326,7 +367,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         if (!simMode || !simRunning) return@LaunchedEffect
         val lc = map?.locationComponent ?: return@LaunchedEffect
         if (!lc.isLocationComponentActivated) return@LaunchedEffect
-        lc.cameraMode = CameraMode.TRACKING_GPS
+        lc.cameraMode = followMode(navMode, headingUp)
         while (simRunning && !sim.finished) {
             delay(250)
             if (!simRunning || !simMode) break  // switched off while we were waiting
@@ -343,7 +384,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         // Scale touch targets for wider screens; the Note 10 (412 dp wide) uses the base size.
         val fabSize = if (maxWidth > 600.dp) 72.dp else 64.dp
         // Controls under the top bar move down while the turn-by-turn banner is showing.
-        val top = if (activeRoute != null) 104.dp else 12.dp
+        val top = if (activeRoute != null && navMode) 104.dp else 12.dp
 
         AndroidView(
             factory = {
@@ -366,9 +407,17 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                                     it.getStringProperty("desc") ?: "",
                                 )
                             }
+                            if (hit == null) simBarVisible = true
                             hit != null
                         }
                         m.addOnMapLongClickListener { latLng -> routeDest = latLng; true }
+                        m.addOnCameraMoveListener { bearing = m.cameraPosition.bearing }
+                        m.addOnCameraIdleListener {
+                            bearing = m.cameraPosition.bearing
+                            if (currentLayer.value == BaseLayer.NSW_TOPO && m.cameraPosition.zoom >= 9) {
+                                offline.enqueueView(m.projection.visibleRegion.latLngBounds)
+                            }
+                        }
                         map = m
                     }
                 }
@@ -382,7 +431,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 if (hasLocation || simMode) {
                     map?.locationComponent?.let {
                         if (it.isLocationComponentActivated) {
-                            it.cameraMode = if (simMode) CameraMode.TRACKING_GPS else CameraMode.TRACKING
+                            it.cameraMode = followMode(navMode, headingUp)
                         }
                     }
                 } else {
@@ -410,7 +459,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         )
 
         // Turn-by-turn banner over the top bar.
-        activeRoute?.let { r ->
+        activeRoute?.takeIf { navMode }?.let { r ->
             Card(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -433,7 +482,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                             maxLines = 2,
                         )
                     }
-                    TextButton(onClick = { activeRoute = null; simRunning = false }) {
+                    TextButton(onClick = { activeRoute = null; simRunning = false; navMode = false }) {
                         Text("End", color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -557,48 +606,119 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             )
         }
 
-        // SIM / LIVE switch, top right.
-        Surface(
-            onClick = {
-                if (!simMode && simulator == null) {
-                    Toast.makeText(context, "Open a GPX with a track to use the simulator", Toast.LENGTH_SHORT).show()
-                } else {
-                    simMode = !simMode
-                    simRunning = false
-                    fix = null  // don't show stale numbers from the other mode
-                }
-            },
+        // Right-hand controls: compass, mode, SIM/LIVE, settings, background download indicator.
+        Column(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
                 .padding(top = top, end = 12.dp),
-            shape = RoundedCornerShape(20.dp),
-            color = if (simMode) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surface,
-            shadowElevation = 3.dp,
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                if (simMode) "SIM" else "LIVE",
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-            )
+            // Live compass: the needle points north. Tap to switch north-up / heading-up.
+            Surface(
+                onClick = { headingUp = !headingUp },
+                shape = androidx.compose.foundation.shape.CircleShape,
+                shadowElevation = 3.dp,
+                modifier = Modifier.size(56.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.graphicsLayer { rotationZ = -bearing.toFloat() },
+                    ) {
+                        Text("N", color = Color(0xFFD32F2F), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                        Text("▲", color = Color(0xFFD32F2F), style = MaterialTheme.typography.labelSmall)
+                        Text("▼", color = Color.Gray, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+
+            // Map / Nav mode.
+            Surface(
+                onClick = { navMode = !navMode },
+                shape = RoundedCornerShape(20.dp),
+                color = if (navMode) Color(0xFF1565C0) else MaterialTheme.colorScheme.surface,
+                contentColor = if (navMode) Color.White else MaterialTheme.colorScheme.onSurface,
+                shadowElevation = 3.dp,
+            ) {
+                Text(
+                    if (navMode) "NAV" else "MAP",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+
+            // SIM / LIVE.
+            Surface(
+                onClick = {
+                    if (!simMode && simulator == null) {
+                        Toast.makeText(context, "Open a GPX with a track to use the simulator", Toast.LENGTH_SHORT).show()
+                    } else {
+                        simMode = !simMode
+                        simRunning = false
+                        fix = null  // don't show stale numbers from the other mode
+                    }
+                },
+                shape = RoundedCornerShape(20.dp),
+                color = if (simMode) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surface,
+                shadowElevation = 3.dp,
+            ) {
+                Text(
+                    if (simMode) "SIM" else "LIVE",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+
+            // Settings.
+            Surface(onClick = { showSettings = true }, shape = RoundedCornerShape(20.dp), shadowElevation = 3.dp) {
+                Text("⚙", modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.headlineSmall)
+            }
+
+            // Background map download: only shown while there is something to download.
+            if (offlineStatus.queued > 0) {
+                Surface(
+                    onClick = { showOffline = true },
+                    shape = RoundedCornerShape(20.dp),
+                    shadowElevation = 3.dp,
+                    color = if (offlineStatus.active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                ) {
+                    Text(
+                        when {
+                            offlineStatus.paused -> "⏸ maps"
+                            offlineStatus.waitingForWifi -> "⬇ Wi-Fi"
+                            else -> "⬇ %,d".format(offlineStatus.queued)
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
         }
 
-        // Settings (map layer, offline maps), under the SIM switch.
-        Surface(
-            onClick = { showSettings = true },
+        // Zoom buttons, right side, middle.
+        Column(
             modifier = Modifier
-                .align(Alignment.TopEnd)
-                .statusBarsPadding()
-                .padding(top = top + 52.dp, end = 12.dp),
-            shape = RoundedCornerShape(20.dp),
-            shadowElevation = 3.dp,
+                .align(Alignment.CenterEnd)
+                .padding(end = 12.dp, top = 120.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(
-                "⚙",
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                style = MaterialTheme.typography.headlineSmall,
-            )
+            listOf("+" to 1.0, "−" to -1.0).forEach { (label, dz) ->
+                Surface(
+                    onClick = { map?.animateCamera(CameraUpdateFactory.zoomBy(dz), 250) },
+                    shape = androidx.compose.foundation.shape.CircleShape,
+                    shadowElevation = 3.dp,
+                    modifier = Modifier.size(52.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(label, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
         }
 
         if (showSettings) {
@@ -623,7 +743,15 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                             }
                         }
                         HorizontalDivider()
-                        TextButton(onClick = { showSettings = false; refreshAreas(); showOffline = true }) {
+                        Row(
+                            Modifier.fillMaxWidth().clickable { setAudio(!audioOn) },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(checked = audioOn, onCheckedChange = { setAudio(it) })
+                            Text("Voice prompts", style = MaterialTheme.typography.bodyLarge)
+                        }
+                        HorizontalDivider()
+                        TextButton(onClick = { showSettings = false; showOffline = true }) {
                             Text("Offline maps…")
                         }
                     }
@@ -633,109 +761,132 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         }
 
         if (showOffline) {
-            val bounds = map?.projection?.visibleRegion?.latLngBounds
-            val tiles = bounds?.let { offline.estimateTiles(it, OfflineMaps.MIN_ZOOM, OfflineMaps.MAX_ZOOM) } ?: 0L
+            val st = offlineStatus
             AlertDialog(
                 onDismissRequest = { showOffline = false },
                 title = { Text("Offline maps") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (layer != BaseLayer.NSW_TOPO) {
-                            Text("Switch to NSW Topo to save an area. OSM and OpenTopoMap don't allow bulk downloads.")
-                        } else {
-                            Text(
-                                "Save the NSW Topo map for the area on screen (zoom 8 to 15): about %,d tiles, %.0f MB."
-                                    .format(tiles, tiles * OfflineMaps.AVG_TILE_BYTES / 1e6),
-                            )
-                            if (tiles > OfflineMaps.MAX_TILES) Text("That's too big. Zoom in a bit first.", color = Color(0xFFD32F2F))
+                        Text(
+                            "NSW Topo downloads by itself in the background: the area you look at, " +
+                                "and a corridor along your visible tracks and route.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            when {
+                                st.paused -> "Paused. %,d tiles waiting.".format(st.queued)
+                                st.waitingForWifi -> "Waiting for Wi-Fi. %,d tiles waiting.".format(st.queued)
+                                st.queued > 0 -> "Downloading: %,d tiles to go%s.".format(st.queued, if (st.current.isNotBlank()) " (${st.current})" else "")
+                                else -> "Up to date."
+                            },
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text("Saved on this phone: %,d tiles, %.0f MB".format(st.savedTiles, st.savedBytes / 1e6))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = offlineWifiOnly, onCheckedChange = { offlineWifiOnly = it; offline.wifiOnly = it })
+                            Text("Only download on Wi-Fi")
                         }
-                        downloadStatus?.let { Text(it, fontWeight = FontWeight.Bold) }
-                        if (savedAreas.isNotEmpty()) {
-                            HorizontalDivider()
-                            Text("Saved areas", style = MaterialTheme.typography.titleSmall)
-                            LazyColumn(Modifier.heightIn(max = 240.dp)) {
-                                items(savedAreas, key = { it.id }) { a ->
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Column(Modifier.weight(1f)) {
-                                            Text(a.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
-                                            Text(
-                                                (if (a.complete) "Ready" else "%d%%".format(if (a.required > 0) a.completed * 100 / a.required else 0)) +
-                                                    " · %.0f MB".format(a.bytes / 1e6),
-                                                style = MaterialTheme.typography.bodySmall,
-                                            )
-                                        }
-                                        if (!a.complete) TextButton(onClick = { offline.resume(a, onAreaProgress) }) { Text("Resume") }
-                                        TextButton(onClick = { offline.delete(a); refreshAreas() }) { Text("Delete") }
-                                    }
-                                }
-                            }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { offline.paused = !st.paused }) { Text(if (st.paused) "Resume" else "Pause") }
+                            OutlinedButton(onClick = { offline.clearSaved() }) { Text("Clear saved") }
                         }
                     }
                 },
-                confirmButton = {
-                    if (layer == BaseLayer.NSW_TOPO && bounds != null && tiles in 1..OfflineMaps.MAX_TILES) {
-                        TextButton(onClick = {
-                            val c = bounds.center
-                            val name = "NSW Topo %.2f, %.2f".format(c.latitude, c.longitude)
-                            downloadStatus = "Starting download…"
-                            offline.download(layer, bounds, name, onAreaProgress)
-                            refreshAreas()
-                        }) { Text("Download") }
-                    }
-                },
-                dismissButton = { TextButton(onClick = { showOffline = false }) { Text("Close") } },
+                confirmButton = { TextButton(onClick = { showOffline = false }) { Text("Close") } },
             )
         }
 
-        // Simulator controls: a compact strip at the bottom, so the rider stays visible above it.
+        // Simulator: a small play bar that hides itself while playing (tap the map to bring it back).
+        // Track, speed and restart live in an optional popup.
+        LaunchedEffect(simRunning, simBarVisible) {
+            if (simRunning && simBarVisible) { delay(4000); simBarVisible = false }
+        }
         if (simMode && simulator != null) {
-            Card(
+            val sim = simulator
+            fun restart() {
+                simRunning = false
+                sim.reset()
+                simDistanceM = 0.0
+                map?.locationComponent?.let {
+                    if (it.isLocationComponentActivated) {
+                        it.forceLocationUpdate(sim.locationAt(0.0, 0.0))
+                        it.cameraMode = followMode(navMode, headingUp)
+                    }
+                }
+            }
+            Surface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(start = 12.dp, end = 12.dp, bottom = fabSize + 96.dp)
-                    .fillMaxWidth(),
+                    .padding(bottom = fabSize + 44.dp),
+                shape = RoundedCornerShape(28.dp),
+                shadowElevation = 4.dp,
+                color = MaterialTheme.colorScheme.tertiaryContainer,
             ) {
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        simulator.track.name + if ((gpx?.tracks?.size ?: 0) > 1) "  ▾" else "",
-                        modifier = Modifier.clickableIf((gpx?.tracks?.size ?: 0) > 1) { showTrackPicker = true },
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            if (simulator.finished) simulator.reset()
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
+                    Surface(
+                        onClick = {
+                            if (sim.finished) sim.reset()
                             simRunning = !simRunning
-                        }) { Text(if (simRunning) "Pause" else if (simulator.finished) "Again" else "Play", maxLines = 1) }
-                        TextButton(onClick = {
-                            simRunning = false
-                            simulator.reset()
-                            simDistanceM = 0.0
-                            map?.locationComponent?.let {
-                                if (it.isLocationComponentActivated) {
-                                    it.forceLocationUpdate(simulator.locationAt(0.0, 0.0))
-                                    it.cameraMode = CameraMode.TRACKING_GPS
-                                }
-                            }
-                        }) { Text("⏮", style = MaterialTheme.typography.titleLarge) }
+                            simBarVisible = true
+                        },
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        contentColor = MaterialTheme.colorScheme.onTertiary,
+                        modifier = Modifier.size(52.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(if (simRunning) "❚❚" else if (sim.finished) "↻" else "▶", style = MaterialTheme.typography.titleLarge)
+                        }
+                    }
+                    if (simBarVisible || !simRunning) {
                         Text(
-                            "%.1f / %.1f km".format(simDistanceM / 1000, simulator.totalM / 1000),
+                            "%.1f / %.1f km".format(simDistanceM / 1000, sim.totalM / 1000),
+                            modifier = Modifier.padding(horizontal = 12.dp),
                             style = MaterialTheme.typography.bodyLarge,
                             maxLines = 1,
                         )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(60, 100, 300).forEach { v ->
-                            FilterChip(
-                                selected = simSpeedKmh == v,
-                                onClick = { simSpeedKmh = v },
-                                label = { Text(if (v == 300) "Fast" else "$v km/h", maxLines = 1) },
-                            )
+                        Surface(
+                            onClick = { showSimSettings = true },
+                            shape = androidx.compose.foundation.shape.CircleShape,
+                            color = Color.Transparent,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) { Text("⋯", style = MaterialTheme.typography.headlineSmall) }
                         }
                     }
                 }
+            }
+            if (showSimSettings) {
+                AlertDialog(
+                    onDismissRequest = { showSimSettings = false },
+                    title = { Text("Simulator") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Riding", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                sim.track.name + if ((gpx?.tracks?.size ?: 0) > 1 && activeRoute == null) "  ▾ change" else "",
+                                modifier = Modifier.clickableIf((gpx?.tracks?.size ?: 0) > 1 && activeRoute == null) {
+                                    showSimSettings = false; showTrackPicker = true
+                                },
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text("Speed", style = MaterialTheme.typography.titleSmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(60, 100, 300).forEach { v ->
+                                    FilterChip(
+                                        selected = simSpeedKmh == v,
+                                        onClick = { simSpeedKmh = v },
+                                        label = { Text(if (v == 300) "Fast" else "$v km/h", maxLines = 1) },
+                                    )
+                                }
+                            }
+                            OutlinedButton(onClick = { restart(); showSimSettings = false }) { Text("Back to start") }
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = { showSimSettings = false }) { Text("Close") } },
+                )
             }
         }
 
@@ -842,6 +993,10 @@ private fun MapLibreMap.enableLocation(context: Context, style: Style, useGps: B
     lc.renderMode = RenderMode.GPS
     lc.cameraMode = CameraMode.TRACKING
 }
+
+/** Nav mode and heading-up both turn the map with the direction of travel. */
+private fun followMode(navMode: Boolean, headingUp: Boolean): Int =
+    if (navMode || headingUp) CameraMode.TRACKING_GPS else CameraMode.TRACKING
 
 private fun Context.hasLocationPermission(): Boolean =
     ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
