@@ -13,8 +13,8 @@ android {
         // Galaxy Note 10 ships Android 9 (API 28) and updates to Android 12 (API 31).
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "0.8.2-dev"
+        versionCode = 15
+        versionName = "0.8.3-dev"
     }
 
     signingConfigs {

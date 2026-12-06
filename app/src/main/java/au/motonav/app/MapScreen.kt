@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -43,7 +44,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.FloatingActionButton
@@ -288,6 +288,8 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         val mv = isMoving(fix, simMode)
         if (navMode) {
             // One transition: follow me, heading-up (compass when still, GPS course when moving), zoom 16, tilt 45.
+            // MapLibre only animates zoom/tilt when entering tracking from NONE, so drop to NONE first.
+            lc.cameraMode = CameraMode.NONE
             lc.setCameraMode(followMode(true, headingUp, mv), 750, 16.0, null, 45.0, null)
         } else {
             // Leaving Nav: flat map, back out to a readable topo zoom.
@@ -296,6 +298,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 m.animateCamera(CameraUpdateFactory.newCameraPosition(
                     CameraPosition.Builder(cam).tilt(0.0).zoom(z).bearing(0.0).build()), 500)
             } else {
+                lc.cameraMode = CameraMode.NONE
                 lc.setCameraMode(followMode(false, headingUp, mv), 500, z, if (headingUp) null else 0.0, 0.0, null)
             }
         }
@@ -459,15 +462,17 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         }
 
         // Open a GPX file, bottom left.
-        ExtendedFloatingActionButton(
+        // Round, so the bottom row fits small screens (the Note 10 at large display zoom is 320 dp wide).
+        FloatingActionButton(
             onClick = { if (items.isEmpty()) openGpx.launch(arrayOf("*/*")) else showLibrary = true },
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()
-                .padding(20.dp),
-            text = { Text(if (items.isEmpty()) "Open GPX" else "My tracks", style = MaterialTheme.typography.titleMedium) },
-            icon = {},
-        )
+                .padding(20.dp)
+                .size(fabSize),
+        ) {
+            Icon(Icons.Filled.List, contentDescription = if (items.isEmpty()) "Open GPX" else "My tracks")
+        }
 
         // Turn-by-turn banner over the top bar.
         activeRoute?.takeIf { navMode }?.let { r ->
@@ -603,7 +608,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
-                .padding(end = 20.dp, bottom = fabSize + 36.dp),
+                .padding(end = 20.dp + fabSize + 12.dp, bottom = 20.dp + (fabSize - 48.dp) / 2),
             shape = RoundedCornerShape(24.dp),
             color = if (rec.recording) Color(0xFFD32F2F) else MaterialTheme.colorScheme.surface,
             contentColor = if (rec.recording) Color.White else Color(0xFFD32F2F),
@@ -653,11 +658,14 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     Text("▼", color = Color.Gray, fontSize = 10.sp, lineHeight = 10.sp)
                 }
             }
-            RoundButton(onClick = { map?.animateCamera(CameraUpdateFactory.zoomBy(1.0), 250) }) {
-                Text("+", fontSize = 26.sp, fontWeight = FontWeight.Bold)
-            }
-            RoundButton(onClick = { map?.animateCamera(CameraUpdateFactory.zoomBy(-1.0), 250) }) {
-                Text("−", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            // Zoom buttons in Map mode only: Nav keeps the column short so it clears the banner.
+            if (!navMode) {
+                RoundButton(onClick = { map?.animateCamera(CameraUpdateFactory.zoomBy(1.0), 250) }) {
+                    Text("+", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                }
+                RoundButton(onClick = { map?.animateCamera(CameraUpdateFactory.zoomBy(-1.0), 250) }) {
+                    Text("−", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                }
             }
             RoundButton(
                 onClick = { navMode = !navMode },
@@ -795,9 +803,9 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             }
             Surface(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
+                    .align(Alignment.BottomStart)
                     .navigationBarsPadding()
-                    .padding(bottom = fabSize + 104.dp),
+                    .padding(start = 20.dp, bottom = fabSize + 36.dp),
                 shape = RoundedCornerShape(28.dp),
                 shadowElevation = 4.dp,
                 color = MaterialTheme.colorScheme.tertiaryContainer,
