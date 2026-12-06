@@ -36,7 +36,8 @@ enum class BaseLayer(
         bulkOk = true,
         bounds = doubleArrayOf(140.99, -37.51, 153.64, -28.15),
         note = "NSW only, full topo detail. Free to download.",
-        minZoom = 9,
+        // The NSW overview tiles (z<12) are a coloured speckle; show national topo there instead.
+        minZoom = 12,
     ),
     QLD_TOPO(
         label = "QLD Topo",
@@ -107,7 +108,7 @@ enum class BaseLayer(
           "layers": [
             { "id": "background", "type": "background", "paint": { "background-color": "#efeadf" } },
             $fbLayer
-            { "id": "base", "type": "raster", "source": "base" }
+            { "id": "base", "type": "raster", "source": "base", "minzoom": ${minZoom} }
           ]
         }
         """.trimIndent()
