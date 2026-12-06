@@ -37,6 +37,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -660,14 +664,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
 
             // Live compass: the needle points north. Tap to switch north-up / heading-up.
             RoundButton(onClick = { headingUp = !headingUp }) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.graphicsLayer { rotationZ = -bearing.toFloat() },
-                ) {
-                    Text("N", color = Color(0xFFD32F2F), fontWeight = FontWeight.Bold, fontSize = 13.sp, lineHeight = 13.sp)
-                    Text("▲", color = Color(0xFFD32F2F), fontSize = 10.sp, lineHeight = 10.sp)
-                    Text("▼", color = Color.Gray, fontSize = 10.sp, lineHeight = 10.sp)
-                }
+                CompassNeedle(bearing.toFloat())
             }
             // Map/Nav sits right under the compass so it stays under your thumb in both modes.
             RoundButton(
@@ -678,10 +675,10 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             // Zoom buttons in Map mode only: Nav keeps the column short so it clears the banner.
             if (!navMode) {
                 RoundButton(onClick = { map?.animateCamera(CameraUpdateFactory.zoomBy(1.0), 250) }) {
-                    Text("+", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                    PlusGlyph(MaterialTheme.colorScheme.onSurface)
                 }
                 RoundButton(onClick = { map?.animateCamera(CameraUpdateFactory.zoomBy(-1.0), 250) }) {
-                    Text("−", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                    PlusGlyph(MaterialTheme.colorScheme.onSurface, minus = true)
                 }
             }
             RoundButton(
@@ -696,7 +693,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 },
                 color = if (simMode) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surface,
             ) { Text(if (simMode) "SIM" else "LIVE", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
-            RoundButton(onClick = { showSettings = true }) { Text("⚙", fontSize = 24.sp) }
+            RoundButton(onClick = { showSettings = true }) { Icon(Icons.Filled.Settings, contentDescription = "Settings") }
 
             // Background map download: only shown while there is something to download.
             if (offlineStatus.queued > 0) {
@@ -796,7 +793,11 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                         modifier = Modifier.size(52.dp),
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Text(if (simRunning) "❚❚" else if (sim.finished) "↻" else "▶", style = MaterialTheme.typography.titleLarge)
+                            when {
+                                simRunning -> PauseGlyph(MaterialTheme.colorScheme.onTertiary)
+                                sim.finished -> Icon(Icons.Filled.Refresh, contentDescription = "Again")
+                                else -> Icon(Icons.Filled.PlayArrow, contentDescription = "Play")
+                            }
                         }
                     }
                     if (simBarVisible || !simRunning) {
@@ -812,7 +813,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                             color = Color.Transparent,
                             modifier = Modifier.size(48.dp),
                         ) {
-                            Box(contentAlignment = Alignment.Center) { Text("⋯", style = MaterialTheme.typography.headlineSmall) }
+                            Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.MoreVert, contentDescription = "Simulator settings") }
                         }
                     }
                 }
