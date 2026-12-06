@@ -156,8 +156,8 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     var navMode by remember { mutableStateOf(false) }
     var headingUp by remember { mutableStateOf(false) }
     var bearing by remember { mutableStateOf(0.0) }
-    var audioOn by remember { mutableStateOf(prefs.getBoolean("audio", true)) }
-    fun setAudio(on: Boolean) { audioOn = on; prefs.edit().putBoolean("audio", on).apply(); if (!on) tts.stop() }
+    var audioOn by remember { mutableStateOf(prefs.getBoolean("audio_tbt", false)) }
+    fun setAudio(on: Boolean) { audioOn = on; prefs.edit().putBoolean("audio_tbt", on).apply(); if (!on) tts.stop() }
     var showSimSettings by remember { mutableStateOf(false) }
     var simBarVisible by remember { mutableStateOf(true) }
 
@@ -462,7 +462,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                         m.uiSettings.isCompassEnabled = false  // we draw our own compass, top right
                         // Keep the attribution (i) clear of the navigation bar, beside the scale bar.
                         val d = context.resources.displayMetrics.density
-                        m.uiSettings.setAttributionMargins((20 * d).toInt(), 0, 0, (80 * d).toInt() + (fabSize.value * d).toInt())
+                        m.uiSettings.setAttributionMargins((20 * d).toInt(), 0, 0, (78 * d).toInt() + (BUTTON_SIZE.value * d).toInt())
                         m.addOnMapClickListener { latLng ->
                             val pt: PointF = m.projection.toScreenLocation(latLng)
                             val hit = m.queryRenderedFeatures(pt, GPX_WAYPOINT_LAYER).firstOrNull()
@@ -505,18 +505,19 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
 
         // My tracks, bottom left. Hidden while a bottom card is up.
         val cardShowing = place != null || (activeRoute != null && !navMode)
-        if (!cardShowing) FloatingActionButton(
+        if (!cardShowing) Surface(
             onClick = { showLibrary = true },
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()
-                .padding(20.dp)
-                .size(fabSize),
+                .padding(start = 12.dp, bottom = 16.dp)
+                .size(BUTTON_SIZE),
             shape = androidx.compose.foundation.shape.CircleShape,
-            containerColor = MaterialTheme.colorScheme.surface,
+            color = MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.onSurface,
+            shadowElevation = 3.dp,
         ) {
-            Icon(Icons.Filled.List, contentDescription = "My tracks")
+            Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.List, contentDescription = "My tracks") }
         }
 
         // Turn-by-turn banner over the top bar.
@@ -564,7 +565,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             }
         }
 
-        // Distance to go, top left, on a solid background. Tap it to pick the track to follow.
+        // Distance to go, top left, on translucent white. Tap it to pick the track to follow.
         val prog = progress
         if (prog != null) {
             Surface(
@@ -575,7 +576,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     .padding(top = top, start = 12.dp),
                 shape = RoundedCornerShape(16.dp),
                 shadowElevation = 3.dp,
-                color = MaterialTheme.colorScheme.surface,
+                color = Color.White.copy(alpha = 0.75f),
             ) {
                 val off = prog.offTrackM > OFF_TRACK_M
                 Text(
@@ -583,7 +584,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
-                    color = if (off) Color(0xFFD32F2F) else MaterialTheme.colorScheme.onSurface,
+                    color = if (off) Color(0xFFD32F2F) else Color.Black,
                 )
             }
         }
@@ -593,7 +594,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             onClick: () -> Unit,
             color: Color = MaterialTheme.colorScheme.surface,
             contentColor: Color = MaterialTheme.colorScheme.onSurface,
-            size: androidx.compose.ui.unit.Dp = 52.dp,
+            size: androidx.compose.ui.unit.Dp = BUTTON_SIZE,
             content: @Composable () -> Unit,
         ) = Surface(
             onClick = onClick,
@@ -611,11 +612,30 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 .statusBarsPadding()
                 .padding(top = top, end = 12.dp),
             horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             // The needle points north. Tap to switch north-up / heading-up.
             RoundButton(onClick = { headingUp = !headingUp }) {
                 CompassNeedle(bearing.toFloat())
+            }
+            // Heading under the compass: your course when moving, otherwise which way the map faces.
+            val f = fix
+            val heading = if (f != null && f.hasBearing() && f.speed > 1) f.bearing.toDouble() else bearing
+            val hd = ((heading % 360 + 360) % 360).toFloat()
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color.White.copy(alpha = 0.8f),
+                contentColor = Color.Black,
+                modifier = Modifier.width(BUTTON_SIZE),
+            ) {
+                Text(
+                    "%s %03.0f°".format(compass(hd), hd),
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.padding(vertical = 2.dp),
+                )
             }
             if (offlineStatus.queued > 0) {
                 Surface(
@@ -644,18 +664,21 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
-                .padding(end = 16.dp, bottom = 20.dp),
+                .padding(end = 12.dp, bottom = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (!navMode) {
-                RoundButton(onClick = { map?.animateCamera(CameraUpdateFactory.zoomBy(1.0), 250) }) {
-                    PlusGlyph(MaterialTheme.colorScheme.onSurface)
-                }
-                RoundButton(onClick = { map?.animateCamera(CameraUpdateFactory.zoomBy(-1.0), 250) }) {
-                    PlusGlyph(MaterialTheme.colorScheme.onSurface, minus = true)
+            // Zoom works in Nav (3D) too: it zooms while still following you.
+            fun zoom(dz: Double) {
+                val lc = map?.locationComponent
+                if (lc != null && lc.isLocationComponentActivated && lc.cameraMode != CameraMode.NONE) {
+                    lc.zoomWhileTracking((map!!.cameraPosition.zoom + dz).coerceIn(3.0, 18.0), 250)
+                } else {
+                    map?.animateCamera(CameraUpdateFactory.zoomBy(dz), 250)
                 }
             }
+            RoundButton(onClick = { zoom(1.0) }) { PlusGlyph(MaterialTheme.colorScheme.onSurface) }
+            RoundButton(onClick = { zoom(-1.0) }) { PlusGlyph(MaterialTheme.colorScheme.onSurface, minus = true) }
             RoundButton(
                 onClick = { navMode = !navMode },
                 color = if (navMode) Color(0xFF1565C0) else MaterialTheme.colorScheme.surface,
@@ -676,7 +699,6 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             RoundButton(onClick = { showSettings = true }) { Icon(Icons.Filled.Settings, contentDescription = "Settings") }
             // Centre on me: bigger, in the corner.
             RoundButton(
-                size = fabSize,
                 onClick = {
                     if (hasLocation || simMode) {
                         map?.locationComponent?.let {
@@ -747,7 +769,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .navigationBarsPadding()
-                    .padding(start = 20.dp, bottom = fabSize + 52.dp),
+                    .padding(start = 12.dp, bottom = BUTTON_SIZE + 56.dp),
                 shape = RoundedCornerShape(28.dp),
                 shadowElevation = 4.dp,
                 color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -943,7 +965,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 Modifier
                     .align(Alignment.BottomStart)
                     .navigationBarsPadding()
-                    .padding(start = 20.dp, bottom = fabSize + 26.dp),
+                    .padding(start = 14.dp, bottom = BUTTON_SIZE + 26.dp),
             ) {
                 Text(if (nice >= 1000) "%.0f km".format(nice / 1000) else "%.0f m".format(nice), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 Box(Modifier.width(widthDp).height(4.dp).background(Color(0xCC000000)))
@@ -1034,6 +1056,9 @@ private fun rememberMapViewWithLifecycle(): MapView {
 }
 
 private const val OFF_TRACK_M = 100.0
+
+/** One size for every round map button, so the left and right sides line up. */
+private val BUTTON_SIZE = 52.dp
 
 private fun formatDuration(sec: Double): String {
     val m = (sec / 60).toInt()
