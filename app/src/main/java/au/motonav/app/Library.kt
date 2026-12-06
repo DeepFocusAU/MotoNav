@@ -55,6 +55,9 @@ class Library(private val ctx: Context) {
     fun setVisible(items: List<LibraryItem>, id: String, visible: Boolean) =
         save(items.map { if (it.id == id) it.copy(visible = visible) else it })
 
+    fun rename(items: List<LibraryItem>, id: String, name: String) =
+        save(items.map { if (it.id == id) it.copy(name = name) else it })
+
     fun delete(items: List<LibraryItem>, id: String): List<LibraryItem> {
         File(dir, "$id.gpx").delete()
         return save(items.filter { it.id != id })

@@ -154,27 +154,38 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     // Voice prompts.
     val announced = remember(activeRoute) { mutableSetOf<String>() }
 
-    fun importGpx(uri: Uri) {
-        runCatching { library.importUri(uri, items) }
-            .onSuccess {
-                items = it
-                val added = it.first().data
-                simTrackIndex = 0
-                simRunning = false
-                selectedWpt = null
-                zoomTarget = added
-                Toast.makeText(
-                    context,
-                    "Loaded ${added.tracks.size} tracks, ${added.waypoints.size} waypoints",
-                    Toast.LENGTH_SHORT,
-                ).show()
-            }
-            .onFailure { Toast.makeText(context, "Couldn't read GPX: ${it.message}", Toast.LENGTH_LONG).show() }
+    fun importGpx(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        var tracks = 0
+        var wpts = 0
+        val failed = mutableListOf<String>()
+        var last: GpxData? = null
+        uris.forEach { uri ->
+            runCatching { library.importUri(uri, items) }
+                .onSuccess { items = it; val d = it.first().data; tracks += d.tracks.size; wpts += d.waypoints.size; last = d }
+                .onFailure { failed += (uri.lastPathSegment?.substringAfterLast('/') ?: "file") }
+        }
+        simTrackIndex = 0
+        simRunning = false
+        selectedWpt = null
+        // One file: zoom to it. Several: zoom to everything that was added.
+        zoomTarget = if (uris.size == 1) last else items.take(uris.size - failed.size).let { added ->
+            GpxData("", added.flatMap { it.data.tracks }, added.flatMap { it.data.waypoints })
+        }.takeIf { it.tracks.isNotEmpty() || it.waypoints.isNotEmpty() }
+        val ok = uris.size - failed.size
+        val msg = buildString {
+            if (ok > 0) append("Added $ok file${if (ok > 1) "s" else ""}: $tracks tracks, $wpts waypoints")
+            if (failed.isNotEmpty()) { if (ok > 0) append(". "); append("Couldn't read ${failed.joinToString()}") }
+        }
+        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
     }
+    fun importGpx(uri: Uri) = importGpx(listOf(uri))
 
-    val openGpx = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { importGpx(it) }
+    // Pick one or more GPX files from anywhere on the phone (Downloads, Drive, SD card...).
+    val openGpx = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        importGpx(uris)
     }
+    val gpxTypes = arrayOf("application/gpx+xml", "application/gpx", "application/octet-stream", "text/xml", "application/xml", "*/*")
 
     fun say(text: String, id: String) {
         if (audioOn && navMode) tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
@@ -464,14 +475,14 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         // Open a GPX file, bottom left.
         // Round, so the bottom row fits small screens (the Note 10 at large display zoom is 320 dp wide).
         FloatingActionButton(
-            onClick = { if (items.isEmpty()) openGpx.launch(arrayOf("*/*")) else showLibrary = true },
+            onClick = { showLibrary = true },
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()
                 .padding(20.dp)
                 .size(fabSize),
         ) {
-            Icon(Icons.Filled.List, contentDescription = if (items.isEmpty()) "Open GPX" else "My tracks")
+            Icon(Icons.Filled.List, contentDescription = "My tracks")
         }
 
         // Turn-by-turn banner over the top bar.
@@ -709,45 +720,6 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             }
         }
 
-        if (showSettings) {
-            AlertDialog(
-                onDismissRequest = { showSettings = false },
-                title = { Text("Settings") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Map", style = MaterialTheme.typography.titleSmall)
-                        BaseLayer.entries.forEach { l ->
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clickable { layer = l; prefs.edit().putString("layer", l.name).apply() },
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                androidx.compose.material3.RadioButton(
-                                    selected = layer == l,
-                                    onClick = { layer = l; prefs.edit().putString("layer", l.name).apply() },
-                                )
-                                Text(l.label, style = MaterialTheme.typography.bodyLarge)
-                            }
-                        }
-                        HorizontalDivider()
-                        Row(
-                            Modifier.fillMaxWidth().clickable { setAudio(!audioOn) },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Checkbox(checked = audioOn, onCheckedChange = { setAudio(it) })
-                            Text("Voice prompts", style = MaterialTheme.typography.bodyLarge)
-                        }
-                        HorizontalDivider()
-                        TextButton(onClick = { showSettings = false; showOffline = true }) {
-                            Text("Offline maps…")
-                        }
-                    }
-                },
-                confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Done") } },
-            )
-        }
-
         if (showOffline) {
             val st = offlineStatus
             AlertDialog(
@@ -878,50 +850,6 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             }
         }
 
-        if (showLibrary) {
-            AlertDialog(
-                onDismissRequest = { showLibrary = false },
-                title = { Text("My tracks") },
-                text = {
-                    LazyColumn(Modifier.heightIn(max = 420.dp)) {
-                        items(items, key = { it.id }) { item ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(
-                                    checked = item.visible,
-                                    onCheckedChange = { v ->
-                                        items = library.setVisible(items, item.id, v)
-                                        simTrackIndex = 0
-                                        simRunning = false
-                                    },
-                                )
-                                Column(
-                                    Modifier
-                                        .weight(1f)
-                                        .clickable { zoomTarget = item.data; showLibrary = false },
-                                ) {
-                                    Text(item.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 2)
-                                    Text(
-                                        "${item.data.tracks.size} tracks · ${item.data.waypoints.size} waypoints · %.0f km".format(item.lengthKm),
-                                        style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
-                                TextButton(onClick = {
-                                    items = library.delete(items, item.id)
-                                    simTrackIndex = 0
-                                    simRunning = false
-                                }) { Text("Delete") }
-                            }
-                            HorizontalDivider()
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { showLibrary = false; openGpx.launch(arrayOf("*/*")) }) { Text("Import GPX") }
-                },
-                dismissButton = { TextButton(onClick = { showLibrary = false }) { Text("Close") } },
-            )
-        }
-
         if (showTrackPicker) {
             AlertDialog(
                 onDismissRequest = { showTrackPicker = false },
@@ -965,6 +893,32 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     }
                 }
             }
+        }
+
+        // Full-screen pages, drawn over everything else.
+        if (showLibrary) {
+            LibraryPage(
+                items = items,
+                onClose = { showLibrary = false },
+                onImport = { openGpx.launch(gpxTypes) },
+                onToggle = { item, v -> items = library.setVisible(items, item.id, v); simTrackIndex = 0; simRunning = false },
+                onZoom = { item -> zoomTarget = item.data; showLibrary = false },
+                onRename = { item, name -> items = library.rename(items, item.id, name) },
+                onDelete = { item -> items = library.delete(items, item.id); simTrackIndex = 0; simRunning = false },
+            )
+        }
+        if (showSettings) {
+            SettingsPage(
+                layer = layer,
+                onLayer = { l -> layer = l; prefs.edit().putString("layer", l.name).apply() },
+                audioOn = audioOn,
+                onAudio = { setAudio(it) },
+                offline = offlineStatus,
+                onOffline = { showOffline = true },
+                onImport = { openGpx.launch(gpxTypes) },
+                version = BuildConfig.VERSION_NAME,
+                onClose = { showSettings = false },
+            )
         }
     }
 }
