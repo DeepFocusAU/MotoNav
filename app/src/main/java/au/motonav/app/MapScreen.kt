@@ -73,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -276,7 +277,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     }
 
     // Map mode vs Nav mode, and north-up vs heading-up.
-    LaunchedEffect(navMode, headingUp, style) {
+    LaunchedEffect(navMode, headingUp, style, hasLocation, simMode) {
         val m = map ?: return@LaunchedEffect
         val lc = m.locationComponent
         if (!lc.isLocationComponentActivated) {
@@ -284,17 +285,19 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             return@LaunchedEffect
         }
         val cam = m.cameraPosition
+        val mv = isMoving(fix, simMode)
         if (navMode) {
-            lc.cameraMode = followMode(true, headingUp, moving = isMoving(fix, simMode))
-            m.animateCamera(CameraUpdateFactory.newCameraPosition(
-                CameraPosition.Builder(cam).zoom(16.0).tilt(45.0).build()), 600)
+            // One transition: follow me, heading-up (compass when still, GPS course when moving), zoom 16, tilt 45.
+            lc.setCameraMode(followMode(true, headingUp, mv), 750, 16.0, null, 45.0, null)
         } else {
             // Leaving Nav: flat map, back out to a readable topo zoom.
-            m.animateCamera(CameraUpdateFactory.newCameraPosition(
-                CameraPosition.Builder(cam).tilt(0.0).zoom(minOf(cam.zoom, 14.0))
-                    .apply { if (!headingUp) bearing(0.0) }.build()), 500)
-            lc.cameraMode = if (headingUp) followMode(false, true, moving = isMoving(fix, simMode))
-            else if (lc.cameraMode != CameraMode.NONE) CameraMode.TRACKING else CameraMode.NONE
+            val z = minOf(cam.zoom, 14.0)
+            if (lc.cameraMode == CameraMode.NONE && !headingUp) {
+                m.animateCamera(CameraUpdateFactory.newCameraPosition(
+                    CameraPosition.Builder(cam).tilt(0.0).zoom(z).bearing(0.0).build()), 500)
+            } else {
+                lc.setCameraMode(followMode(false, headingUp, mv), 500, z, if (headingUp) null else 0.0, 0.0, null)
+            }
         }
     }
 
@@ -614,52 +617,54 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             )
         }
 
-        // Right-hand controls: compass, mode, SIM/LIVE, settings, background download indicator.
+        // Right-hand controls, one compact column so nothing can overlap:
+        // compass, zoom in/out, Map/Nav, SIM/LIVE, settings, background download indicator.
         Column(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .statusBarsPadding()
                 .padding(top = top, end = 12.dp),
             horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Live compass: the needle points north. Tap to switch north-up / heading-up.
-            Surface(
-                onClick = { headingUp = !headingUp },
+            @Composable
+            fun RoundButton(
+                onClick: () -> Unit,
+                color: Color = MaterialTheme.colorScheme.surface,
+                contentColor: Color = MaterialTheme.colorScheme.onSurface,
+                content: @Composable () -> Unit,
+            ) = Surface(
+                onClick = onClick,
                 shape = androidx.compose.foundation.shape.CircleShape,
+                color = color,
+                contentColor = contentColor,
                 shadowElevation = 3.dp,
-                modifier = Modifier.size(56.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.graphicsLayer { rotationZ = -bearing.toFloat() },
-                    ) {
-                        Text("N", color = Color(0xFFD32F2F), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
-                        Text("▲", color = Color(0xFFD32F2F), style = MaterialTheme.typography.labelSmall)
-                        Text("▼", color = Color.Gray, style = MaterialTheme.typography.labelSmall)
-                    }
+                modifier = Modifier.size(52.dp),
+            ) { Box(contentAlignment = Alignment.Center) { content() } }
+
+            // Live compass: the needle points north. Tap to switch north-up / heading-up.
+            RoundButton(onClick = { headingUp = !headingUp }) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.graphicsLayer { rotationZ = -bearing.toFloat() },
+                ) {
+                    Text("N", color = Color(0xFFD32F2F), fontWeight = FontWeight.Bold, fontSize = 13.sp, lineHeight = 13.sp)
+                    Text("▲", color = Color(0xFFD32F2F), fontSize = 10.sp, lineHeight = 10.sp)
+                    Text("▼", color = Color.Gray, fontSize = 10.sp, lineHeight = 10.sp)
                 }
             }
-
-            // Map / Nav mode.
-            Surface(
+            RoundButton(onClick = { map?.animateCamera(CameraUpdateFactory.zoomBy(1.0), 250) }) {
+                Text("+", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            }
+            RoundButton(onClick = { map?.animateCamera(CameraUpdateFactory.zoomBy(-1.0), 250) }) {
+                Text("−", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            }
+            RoundButton(
                 onClick = { navMode = !navMode },
-                shape = RoundedCornerShape(20.dp),
                 color = if (navMode) Color(0xFF1565C0) else MaterialTheme.colorScheme.surface,
                 contentColor = if (navMode) Color.White else MaterialTheme.colorScheme.onSurface,
-                shadowElevation = 3.dp,
-            ) {
-                Text(
-                    if (navMode) "NAV" else "MAP",
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-
-            // SIM / LIVE.
-            Surface(
+            ) { Text(if (navMode) "NAV" else "MAP", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+            RoundButton(
                 onClick = {
                     if (!simMode && simulator == null) {
                         Toast.makeText(context, "Open a GPX with a track to use the simulator", Toast.LENGTH_SHORT).show()
@@ -669,22 +674,9 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                         fix = null  // don't show stale numbers from the other mode
                     }
                 },
-                shape = RoundedCornerShape(20.dp),
                 color = if (simMode) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surface,
-                shadowElevation = 3.dp,
-            ) {
-                Text(
-                    if (simMode) "SIM" else "LIVE",
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-
-            // Settings.
-            Surface(onClick = { showSettings = true }, shape = RoundedCornerShape(20.dp), shadowElevation = 3.dp) {
-                Text("⚙", modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.headlineSmall)
-            }
+            ) { Text(if (simMode) "SIM" else "LIVE", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+            RoundButton(onClick = { showSettings = true }) { Text("⚙", fontSize = 24.sp) }
 
             // Background map download: only shown while there is something to download.
             if (offlineStatus.queued > 0) {
@@ -700,32 +692,10 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                             offlineStatus.waitingForWifi -> "⬇ Wi-Fi"
                             else -> "⬇ %,d".format(offlineStatus.queued)
                         },
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                     )
-                }
-            }
-        }
-
-        // Zoom buttons, right side, above REC.
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
-                .padding(end = 20.dp, bottom = fabSize + 104.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            listOf("+" to 1.0, "−" to -1.0).forEach { (label, dz) ->
-                Surface(
-                    onClick = { map?.animateCamera(CameraUpdateFactory.zoomBy(dz), 250) },
-                    shape = androidx.compose.foundation.shape.CircleShape,
-                    shadowElevation = 3.dp,
-                    modifier = Modifier.size(52.dp),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(label, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    }
                 }
             }
         }
