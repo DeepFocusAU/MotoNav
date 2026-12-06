@@ -658,6 +658,12 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     Text("▼", color = Color.Gray, fontSize = 10.sp, lineHeight = 10.sp)
                 }
             }
+            // Map/Nav sits right under the compass so it stays under your thumb in both modes.
+            RoundButton(
+                onClick = { navMode = !navMode },
+                color = if (navMode) Color(0xFF1565C0) else MaterialTheme.colorScheme.surface,
+                contentColor = if (navMode) Color.White else MaterialTheme.colorScheme.onSurface,
+            ) { Text(if (navMode) "NAV" else "MAP", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
             // Zoom buttons in Map mode only: Nav keeps the column short so it clears the banner.
             if (!navMode) {
                 RoundButton(onClick = { map?.animateCamera(CameraUpdateFactory.zoomBy(1.0), 250) }) {
@@ -667,11 +673,6 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     Text("−", fontSize = 26.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            RoundButton(
-                onClick = { navMode = !navMode },
-                color = if (navMode) Color(0xFF1565C0) else MaterialTheme.colorScheme.surface,
-                contentColor = if (navMode) Color.White else MaterialTheme.colorScheme.onSurface,
-            ) { Text(if (navMode) "NAV" else "MAP", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
             RoundButton(
                 onClick = {
                     if (!simMode && simulator == null) {
