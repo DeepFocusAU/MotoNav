@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
@@ -458,7 +459,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         // Short window, e.g. MotoNav in a pop-up above the dash's tacho strip (about 320 x 515 dp).
         val compactHeight = maxHeight < 600.dp
         // Controls under the top bar move down while the turn-by-turn banner is showing.
-        val top = if (activeRoute != null && navMode) 156.dp else 12.dp
+        val top = 12.dp  // the Nav panel sits beside the compass, so nothing needs to move down
 
         AndroidView(
             factory = {
@@ -533,54 +534,56 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.List, contentDescription = "My tracks") }
         }
 
-        // Turn-by-turn banner over the top bar.
+        // Turn-by-turn: a compact, see-through panel top left, beside the compass (never under it).
         activeRoute?.takeIf { navMode }?.let { r ->
-            Card(
+            Surface(
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
+                    .align(Alignment.TopStart)
                     .statusBarsPadding()
-                    .padding(8.dp)
+                    .padding(start = 8.dp, top = 8.dp, end = 12.dp + BUTTON_SIZE + 8.dp)
                     .fillMaxWidth(),
-                colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = Color(0xFF1565C0), contentColor = Color.White),
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFF0D47A1).copy(alpha = 0.72f),
+                contentColor = Color.White,
             ) {
-                Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(start = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     val nm = nextManeuver
-                    nm?.let { TurnArrow(it.second.type, Color.White); Spacer(Modifier.width(10.dp)) }
+                    nm?.let { TurnArrow(it.second.type, Color.White, size = 36.dp); Spacer(Modifier.width(8.dp)) }
                     Column(Modifier.weight(1f)) {
                         Text(
                             nm?.let { formatDistance(it.third) } ?: "%.1f km".format(r.lengthKm),
-                            style = MaterialTheme.typography.headlineSmall,
+                            style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
+                            lineHeight = 24.sp,
                         )
                         Text(
                             nm?.second?.instruction ?: "Head to the route",
-                            style = MaterialTheme.typography.bodyLarge,
-                            maxLines = 2,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         )
-                        nm?.let { r.maneuvers.getOrNull(it.first + 1) }?.let { then ->
-                            Text("Then: ${then.instruction}", style = MaterialTheme.typography.bodySmall, maxLines = 1, color = Color.White.copy(alpha = 0.8f))
-                        }
                         progress?.let { p ->
                             val remainingSec = if (r.lengthKm > 0) r.timeSec * (p.remainingM / 1000) / r.lengthKm else 0.0
                             val arrive = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
                                 .format(java.util.Date(System.currentTimeMillis() + (remainingSec * 1000).toLong()))
                             Text(
-                                "%.0f km  ·  %s  ·  arrive %s".format(p.remainingM / 1000, formatDuration(remainingSec), arrive),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
+                                "%.0f km · %s · %s".format(p.remainingM / 1000, formatDuration(remainingSec), arrive),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White.copy(alpha = 0.9f),
+                                maxLines = 1,
                             )
                         }
                     }
-                    TextButton(onClick = { activeRoute = null; simRunning = false; navMode = false; simMode = false; fix = null }) {
-                        Text("End", color = Color.White, fontWeight = FontWeight.Bold)
-                    }
+                    androidx.compose.material3.IconButton(
+                        onClick = { activeRoute = null; simRunning = false; navMode = false; simMode = false; fix = null },
+                    ) { Icon(Icons.Filled.Close, contentDescription = "End route", tint = Color.White) }
                 }
             }
         }
 
         // Distance to go, top left, on translucent white. Tap it to pick the track to follow.
         val prog = progress
-        if (prog != null) {
+        if (prog != null && !(navMode && activeRoute != null)) {
             Surface(
                 onClick = { if ((gpx?.tracks?.size ?: 0) > 0) showTrackPicker = true },
                 modifier = Modifier
