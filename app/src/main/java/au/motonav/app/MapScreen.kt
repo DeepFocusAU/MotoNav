@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.AlertDialog
@@ -131,6 +132,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     var measureA by remember { mutableStateOf<LatLng?>(null) }
     var measureB by remember { mutableStateOf<LatLng?>(null) }
     var camTick by remember { mutableStateOf(0) }
+    var showSearch by remember { mutableStateOf(false) }
 
     // Simulator: ride along a GPX track instead of using the real GPS.
     var simMode by remember { mutableStateOf(false) }
@@ -592,6 +594,21 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         ) {
             Box(contentAlignment = Alignment.Center) { RulerGlyph(MaterialTheme.colorScheme.onSurface) }
         }
+        // Search, after Measure.
+        if (!cardShowing) Surface(
+            onClick = { showSearch = true },
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .navigationBarsPadding()
+                .padding(start = 12.dp + (BUTTON_SIZE + 8.dp) * (if (simEnabled) 3 else 2), bottom = 16.dp)
+                .size(BUTTON_SIZE),
+            shape = androidx.compose.foundation.shape.CircleShape,
+            color = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shadowElevation = 3.dp,
+        ) {
+            Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.Search, contentDescription = "Search") }
+        }
         // SIM / LIVE, beside My tracks. Only when the simulator is switched on in Settings.
         if (!cardShowing && simEnabled) Surface(
             onClick = {
@@ -1010,7 +1027,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                             TextButton(onClick = { saveWptAt = GpxPoint(pl.lat, pl.lon); place = null }) { Text("Save") }
                         }
                         if (!placeRouteStep) {
-                            Button(onClick = { placeRouteStep = true }) { Text("Route here") }
+                            Button(onClick = { placeRouteStep = true }) { Text("Navigate") }
                         } else {
                             Button(enabled = !routing, onClick = {
                                 startRoute(LatLng(pl.lat, pl.lon), routeProfile)
@@ -1166,6 +1183,21 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         }
 
         // Full-screen pages, drawn over everything else.
+        if (showSearch) {
+            SearchPage(
+                items = items,
+                here = fix?.let { GpxPoint(it.latitude, it.longitude) },
+                online = remember { PlaceSearch.online(context) },
+                onPick = { r ->
+                    showSearch = false
+                    map?.locationComponent?.takeIf { it.isLocationComponentActivated }?.cameraMode = CameraMode.NONE
+                    map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(r.lat, r.lon), 13.0), 600)
+                    place = PlaceInfo(r.name, r.detail, r.lat, r.lon, isPin = true)
+                    placeRouteStep = false
+                },
+                onClose = { showSearch = false },
+            )
+        }
         if (showLibrary) {
             LibraryPage(
                 items = items,

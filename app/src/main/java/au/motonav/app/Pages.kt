@@ -50,6 +50,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Color
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -113,6 +115,7 @@ fun LibraryPage(
 ) {
     var tab by remember { mutableStateOf(LibraryTab.TRACKS) }
     var sort by remember { mutableStateOf(LibrarySort.NEWEST) }
+    var source by remember { mutableStateOf(0) }  // 0 all, 1 recorded in MotoNav, 2 imported
     var renaming by remember { mutableStateOf<LibraryItem?>(null) }
     var deleting by remember { mutableStateOf<LibraryItem?>(null) }
     var renamingWpt by remember { mutableStateOf<WaypointRef?>(null) }
@@ -145,12 +148,24 @@ fun LibraryPage(
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
+                    if (!isRoutes) Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("All", "Recorded", "Imported").forEachIndexed { i, label ->
+                            FilterChip(selected = source == i, onClick = { source = i }, label = { Text(label) })
+                        }
+                    }
                     Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         LibrarySort.entries.forEach { s ->
                             FilterChip(selected = sort == s, onClick = { sort = s }, label = { Text(s.label) })
                         }
                     }
-                    val list = items.filter { if (isRoutes) it.kind == ItemKind.ROUTE else it.kind == ItemKind.TRACK || it.kind == ItemKind.RECORDED }
+                    val list = items.filter {
+                        if (isRoutes) it.kind == ItemKind.ROUTE
+                        else when (source) {
+                            1 -> it.kind == ItemKind.RECORDED
+                            2 -> it.kind == ItemKind.TRACK
+                            else -> it.kind == ItemKind.TRACK || it.kind == ItemKind.RECORDED
+                        }
+                    }
                         .let { l ->
                             when (sort) {
                                 LibrarySort.NEWEST -> l.sortedByDescending { it.addedMs }
@@ -178,6 +193,17 @@ fun LibraryPage(
                                     EyeGlyph(item.visible, MaterialTheme.colorScheme.onSurface)
                                 }
                                 Column(Modifier.weight(1f)) {
+                                    if (item.kind == ItemKind.RECORDED || item.kind == ItemKind.TRACK) {
+                                        val rec = item.kind == ItemKind.RECORDED
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = if (rec) Color(0xFFD32F2F) else Color(0xFF546E7A),
+                                            contentColor = Color.White,
+                                        ) {
+                                            Text(if (rec) "● RECORDED IN MOTONAV" else "IMPORTED", fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp))
+                                        }
+                                    }
                                     Text(item.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold,
                                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     val kind = when (item.kind) {
@@ -400,4 +426,70 @@ private fun Section(title: String) {
         fontWeight = FontWeight.Bold,
         modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
     )
+}
+
+/** Search for places: your own waypoints and tracks, plus the online map index when connected. */
+@Composable
+fun SearchPage(
+    items: List<LibraryItem>,
+    here: GpxPoint?,
+    online: Boolean,
+    onPick: (SearchResult) -> Unit,
+    onClose: () -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var remote by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val local = remember(query, items) { PlaceSearch.local(query, items) }
+    androidx.compose.runtime.LaunchedEffect(query, online) {
+        remote = emptyList(); error = null
+        if (!online || query.trim().length < 3) return@LaunchedEffect
+        kotlinx.coroutines.delay(450)  // wait for typing to pause
+        busy = true
+        runCatching { PlaceSearch.remote(query) }
+            .onSuccess { remote = it }
+            .onFailure { error = "Online search failed: ${it.message}" }
+        busy = false
+    }
+    FullScreenPage(title = "Search", onClose = onClose) {
+        Column {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                singleLine = true,
+                placeholder = { Text("Town, campsite, road, waypoint…") },
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+            )
+            Text(
+                when {
+                    !online -> "Offline: searching your own waypoints and tracks only."
+                    busy -> "Searching…"
+                    error != null -> error!!
+                    else -> "Searches your waypoints and tracks, and OpenStreetMap places in NSW and Victoria."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+            LazyColumn {
+                items(local + remote) { r ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onPick(r) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.Place, contentDescription = null,
+                            tint = if (r.source == "Mine") Color(0xFFF9A825) else MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(r.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                            val away = here?.let { " · " + formatKm(TrackSimulator.distanceM(it, GpxPoint(r.lat, r.lon))) } ?: ""
+                            Text(r.detail + away, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                        }
+                    }
+                    HorizontalDivider()
+                }
+            }
+        }
+    }
 }
