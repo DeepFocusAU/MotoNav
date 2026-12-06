@@ -449,6 +449,8 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Scale touch targets for wider screens; the Note 10 (412 dp wide) uses the base size.
         val fabSize = if (maxWidth > 600.dp) 72.dp else 64.dp
+        // Short window, e.g. MotoNav in a pop-up above the dash's tacho strip (about 320 x 515 dp).
+        val compactHeight = maxHeight < 600.dp
         // Controls under the top bar move down while the turn-by-turn banner is showing.
         val top = if (activeRoute != null && navMode) 156.dp else 12.dp
 
@@ -665,7 +667,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
                 .padding(end = 12.dp, bottom = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+            horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             // Zoom works in Nav (3D) too: it zooms while still following you.
@@ -679,36 +681,49 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             }
             RoundButton(onClick = { zoom(1.0) }) { PlusGlyph(MaterialTheme.colorScheme.onSurface) }
             RoundButton(onClick = { zoom(-1.0) }) { PlusGlyph(MaterialTheme.colorScheme.onSurface, minus = true) }
-            RoundButton(
-                onClick = { navMode = !navMode },
-                color = if (navMode) Color(0xFF1565C0) else MaterialTheme.colorScheme.surface,
-                contentColor = if (navMode) Color.White else MaterialTheme.colorScheme.onSurface,
-            ) { Text(if (navMode) "NAV" else "MAP", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
-            RoundButton(
-                onClick = {
-                    if (!simMode && simulator == null) {
-                        Toast.makeText(context, "Open a GPX with a track to use the simulator", Toast.LENGTH_SHORT).show()
-                    } else {
-                        simMode = !simMode
-                        simRunning = false
-                        fix = null  // don't show stale numbers from the other mode
-                    }
-                },
-                color = if (simMode) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surface,
-            ) { Text(if (simMode) "SIM" else "LIVE", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
-            RoundButton(onClick = { showSettings = true }) { Icon(Icons.Filled.Settings, contentDescription = "Settings") }
-            // Centre on me: bigger, in the corner.
-            RoundButton(
-                onClick = {
-                    if (hasLocation || simMode) {
-                        map?.locationComponent?.let {
-                            if (it.isLocationComponentActivated) it.cameraMode = followMode(navMode, headingUp)
+            val modeButton: @Composable () -> Unit = {
+                RoundButton(
+                    onClick = { navMode = !navMode },
+                    color = if (navMode) Color(0xFF1565C0) else MaterialTheme.colorScheme.surface,
+                    contentColor = if (navMode) Color.White else MaterialTheme.colorScheme.onSurface,
+                ) { Text(if (navMode) "NAV" else "MAP", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+            }
+            val simButton: @Composable () -> Unit = {
+                RoundButton(
+                    onClick = {
+                        if (!simMode && simulator == null) {
+                            Toast.makeText(context, "Open a GPX with a track to use the simulator", Toast.LENGTH_SHORT).show()
+                        } else {
+                            simMode = !simMode
+                            simRunning = false
+                            fix = null  // don't show stale numbers from the other mode
                         }
-                    } else {
-                        permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION))
-                    }
-                },
-            ) { Icon(Icons.Filled.LocationOn, contentDescription = "Centre on my location") }
+                    },
+                    color = if (simMode) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surface,
+                ) { Text(if (simMode) "SIM" else "LIVE", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+            }
+            val gearButton: @Composable () -> Unit = {
+                RoundButton(onClick = { showSettings = true }) { Icon(Icons.Filled.Settings, contentDescription = "Settings") }
+            }
+            val locButton: @Composable () -> Unit = {
+                RoundButton(
+                    onClick = {
+                        if (hasLocation || simMode) {
+                            map?.locationComponent?.let {
+                                if (it.isLocationComponentActivated) it.cameraMode = followMode(navMode, headingUp)
+                            }
+                        } else {
+                            permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION))
+                        }
+                    },
+                ) { Icon(Icons.Filled.LocationOn, contentDescription = "Centre on my location") }
+            }
+            // On a short screen (e.g. a pop-up window above the dash) the rest go in a row along the bottom.
+            if (compactHeight) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { modeButton(); simButton(); gearButton(); locButton() }
+            } else {
+                modeButton(); simButton(); gearButton(); locButton()
+            }
         }
 
         if (showOffline) {
