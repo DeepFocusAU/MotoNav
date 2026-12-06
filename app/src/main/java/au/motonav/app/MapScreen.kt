@@ -24,7 +24,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.TextButton
@@ -40,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Modifier
@@ -72,10 +76,23 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     var selectedWpt by remember { mutableStateOf<WaypointInfo?>(null) }
     var zoomToGpx by remember { mutableStateOf(false) }
 
+    // Simulator: ride along a GPX track instead of using the real GPS.
+    var simMode by remember { mutableStateOf(false) }
+    var simRunning by remember { mutableStateOf(false) }
+    var simTrackIndex by remember { mutableStateOf(0) }
+    var simSpeedKmh by remember { mutableStateOf(60) }
+    var simDistanceM by remember { mutableStateOf(0.0) }
+    var showTrackPicker by remember { mutableStateOf(false) }
+    val simulator = remember(gpx, simTrackIndex) {
+        gpx?.tracks?.getOrNull(simTrackIndex)?.let { TrackSimulator(it) }
+    }
+
     fun importGpx(uri: Uri) {
         runCatching { GpxStore.import(context, uri) }
             .onSuccess {
                 gpx = it
+                simTrackIndex = 0
+                simRunning = false
                 selectedWpt = null
                 zoomToGpx = true
                 Toast.makeText(
@@ -139,11 +156,34 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         }
     }
 
-    // Show the rider's position once both the style and the permission are ready.
-    LaunchedEffect(style, hasLocation) {
+    // Show the rider's position: real GPS in live mode, simulated fixes in sim mode.
+    LaunchedEffect(style, hasLocation, simMode) {
         val m = map
         val s = style
-        if (m != null && s != null && hasLocation) m.enableLocation(context, s)
+        if (m == null || s == null) return@LaunchedEffect
+        if (simMode) {
+            m.enableLocation(context, s, useGps = false)
+            simulator?.let { m.locationComponent.forceLocationUpdate(it.locationAt(it.distanceM, 0.0)) }
+            m.locationComponent.cameraMode = CameraMode.TRACKING_GPS
+        } else if (hasLocation) {
+            m.enableLocation(context, s, useGps = true)
+        }
+    }
+
+    // Simulator clock: 4 fixes a second while playing.
+    LaunchedEffect(simMode, simRunning, simulator) {
+        val sim = simulator ?: return@LaunchedEffect
+        simDistanceM = sim.distanceM
+        if (!simMode || !simRunning) return@LaunchedEffect
+        val lc = map?.locationComponent ?: return@LaunchedEffect
+        if (!lc.isLocationComponentActivated) return@LaunchedEffect
+        lc.cameraMode = CameraMode.TRACKING_GPS
+        while (simRunning && !sim.finished) {
+            delay(250)
+            lc.forceLocationUpdate(sim.step(0.25, simSpeedKmh.toDouble()))
+            simDistanceM = sim.distanceM
+        }
+        simRunning = false
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -208,9 +248,11 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         // Big, glove-friendly "centre on me" button, bottom right.
         FloatingActionButton(
             onClick = {
-                if (hasLocation) {
+                if (hasLocation || simMode) {
                     map?.locationComponent?.let {
-                        if (it.isLocationComponentActivated) it.cameraMode = CameraMode.TRACKING
+                        if (it.isLocationComponentActivated) {
+                            it.cameraMode = if (simMode) CameraMode.TRACKING_GPS else CameraMode.TRACKING
+                        }
                     }
                 } else {
                     permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION))
@@ -236,13 +278,115 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             icon = {},
         )
 
-        // Waypoint details when one is tapped.
-        selectedWpt?.let { w ->
+        // SIM / LIVE switch, top right under the layer chips.
+        Surface(
+            onClick = {
+                if (!simMode && simulator == null) {
+                    Toast.makeText(context, "Open a GPX with a track to use the simulator", Toast.LENGTH_SHORT).show()
+                } else {
+                    simMode = !simMode
+                    simRunning = false
+                    if (simMode && (gpx?.tracks?.size ?: 0) > 1) showTrackPicker = true
+                }
+            },
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 72.dp, end = 12.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = if (simMode) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surface,
+            shadowElevation = 3.dp,
+        ) {
+            Text(
+                if (simMode) "SIM" else "LIVE",
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+
+        // Simulator controls.
+        if (simMode && simulator != null) {
             Card(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, bottom = fabSize + 40.dp)
+                    .padding(start = 12.dp, end = 12.dp, bottom = fabSize + 36.dp)
+                    .fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        simulator.track.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                    Text(
+                        "%.1f of %.1f km at %d km/h".format(simDistanceM / 1000, simulator.totalM / 1000, simSpeedKmh),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf(40, 60, 80, 110, 300).forEach { v ->
+                            FilterChip(
+                                selected = simSpeedKmh == v,
+                                onClick = { simSpeedKmh = v },
+                                label = { Text(if (v == 300) "Fast" else "$v") },
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            if (simulator.finished) simulator.reset()
+                            simRunning = !simRunning
+                        }) { Text(if (simRunning) "Pause" else if (simulator.finished) "Restart" else "Play") }
+                        OutlinedButton(onClick = {
+                            simRunning = false
+                            simulator.reset()
+                            simDistanceM = 0.0
+                            map?.locationComponent?.let {
+                                if (it.isLocationComponentActivated) {
+                                    it.forceLocationUpdate(simulator.locationAt(0.0, 0.0))
+                                    it.cameraMode = CameraMode.TRACKING_GPS
+                                }
+                            }
+                        }) { Text("Start") }
+                        if ((gpx?.tracks?.size ?: 0) > 1) {
+                            OutlinedButton(onClick = { showTrackPicker = true }) { Text("Track") }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showTrackPicker) {
+            AlertDialog(
+                onDismissRequest = { showTrackPicker = false },
+                title = { Text("Simulate which track?") },
+                text = {
+                    Column {
+                        gpx?.tracks?.forEachIndexed { i, t ->
+                            TextButton(onClick = {
+                                simRunning = false
+                                simTrackIndex = i
+                                showTrackPicker = false
+                            }) { Text(t.name, style = MaterialTheme.typography.bodyLarge) }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showTrackPicker = false }) { Text("Cancel") } },
+            )
+        }
+
+        // Waypoint details when one is tapped.
+        selectedWpt?.let { w ->
+            Card(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(start = 16.dp, end = 16.dp, top = 124.dp)
                     .fillMaxWidth(),
             ) {
                 Column(Modifier.padding(16.dp)) {
@@ -258,11 +402,11 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
 }
 
 @SuppressLint("MissingPermission")
-private fun MapLibreMap.enableLocation(context: Context, style: Style) {
+private fun MapLibreMap.enableLocation(context: Context, style: Style, useGps: Boolean) {
     val lc = locationComponent
     lc.activateLocationComponent(
         LocationComponentActivationOptions.builder(context, style)
-            .useDefaultLocationEngine(true)
+            .useDefaultLocationEngine(useGps)
             .build()
     )
     lc.isLocationComponentEnabled = true
