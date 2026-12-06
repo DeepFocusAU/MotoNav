@@ -43,7 +43,6 @@ class TrackSimulator(val track: GpxTrack) {
             bearing = bearingDeg(a, b).toFloat()
             speed = (speedKmh / 3.6).toFloat()
             accuracy = 5f
-            altitude = 0.0
             time = System.currentTimeMillis()
             elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
         }

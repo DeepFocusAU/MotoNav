@@ -115,6 +115,13 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     var fix by remember { mutableStateOf<Location?>(null) }
     val rec by Recorder.state.collectAsState()
 
+    // Offline map areas.
+    val offline = remember { OfflineMaps(context) }
+    var showOffline by remember { mutableStateOf(false) }
+    var savedAreas by remember { mutableStateOf<List<SavedArea>>(emptyList()) }
+    var downloadStatus by remember { mutableStateOf<String?>(null) }
+    fun refreshAreas() = offline.list { savedAreas = it }
+
     fun importGpx(uri: Uri) {
         runCatching { library.importUri(uri, items) }
             .onSuccess {
@@ -440,7 +447,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 } else {
                     simMode = !simMode
                     simRunning = false
-                    if (simMode && (gpx?.tracks?.size ?: 0) > 1) showTrackPicker = true
+                    fix = null  // don't show stale numbers from the other mode
                 }
             },
             modifier = Modifier
@@ -456,6 +463,87 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
+            )
+        }
+
+        // Offline maps, under the SIM switch.
+        Surface(
+            onClick = { refreshAreas(); showOffline = true },
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 124.dp, end = 12.dp),
+            shape = RoundedCornerShape(20.dp),
+            shadowElevation = 3.dp,
+        ) {
+            Text(
+                "⬇ Offline",
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+
+        if (showOffline) {
+            val bounds = map?.projection?.visibleRegion?.latLngBounds
+            val tiles = bounds?.let { offline.estimateTiles(it, OfflineMaps.MIN_ZOOM, OfflineMaps.MAX_ZOOM) } ?: 0L
+            AlertDialog(
+                onDismissRequest = { showOffline = false },
+                title = { Text("Offline maps") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (layer != BaseLayer.NSW_TOPO) {
+                            Text("Switch to NSW Topo to save an area. OSM and OpenTopoMap don't allow bulk downloads.")
+                        } else {
+                            Text(
+                                "Save the NSW Topo map for the area on screen (zoom 8 to 15): about %,d tiles, %.0f MB."
+                                    .format(tiles, tiles * OfflineMaps.AVG_TILE_BYTES / 1e6),
+                            )
+                            if (tiles > OfflineMaps.MAX_TILES) Text("That's too big. Zoom in a bit first.", color = Color(0xFFD32F2F))
+                        }
+                        downloadStatus?.let { Text(it, fontWeight = FontWeight.Bold) }
+                        if (savedAreas.isNotEmpty()) {
+                            HorizontalDivider()
+                            Text("Saved areas", style = MaterialTheme.typography.titleSmall)
+                            LazyColumn(Modifier.heightIn(max = 240.dp)) {
+                                items(savedAreas, key = { it.region.id }) { a ->
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(a.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                                            Text(
+                                                (if (a.complete) "Ready" else "%d%%".format(if (a.required > 0) a.completed * 100 / a.required else 0)) +
+                                                    " · %.0f MB".format(a.bytes / 1e6),
+                                                style = MaterialTheme.typography.bodySmall,
+                                            )
+                                        }
+                                        if (!a.complete) TextButton(onClick = { offline.resume(a) }) { Text("Resume") }
+                                        TextButton(onClick = { offline.delete(a) { refreshAreas() } }) { Text("Delete") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    if (layer == BaseLayer.NSW_TOPO && bounds != null && tiles in 1..OfflineMaps.MAX_TILES) {
+                        TextButton(onClick = {
+                            val c = bounds.center
+                            val name = "NSW Topo %.2f, %.2f".format(c.latitude, c.longitude)
+                            downloadStatus = "Starting download…"
+                            offline.download(
+                                layer, bounds, OfflineMaps.MIN_ZOOM, OfflineMaps.MAX_ZOOM, name,
+                                onProgress = { done, req, bytes, complete ->
+                                    downloadStatus = if (complete) "Saved: %.0f MB. Works with no signal.".format(bytes / 1e6)
+                                    else "Downloading %d of %d (%.0f MB)".format(done, req, bytes / 1e6)
+                                    if (complete) refreshAreas()
+                                },
+                                onError = { downloadStatus = "Problem: $it (it will keep retrying)" },
+                            )
+                            refreshAreas()
+                        }) { Text("Download") }
+                    }
+                },
+                dismissButton = { TextButton(onClick = { showOffline = false }) { Text("Close") } },
             )
         }
 
@@ -584,7 +672,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(start = 16.dp, end = 16.dp, top = 190.dp)
+                    .padding(start = 16.dp, end = 16.dp, top = 200.dp)
                     .fillMaxWidth(),
             ) {
                 Column(Modifier.padding(16.dp)) {
