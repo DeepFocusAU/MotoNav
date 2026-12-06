@@ -74,25 +74,38 @@ enum class BaseLayer(
 
     fun covers(lat: Double, lon: Double) = lon >= bounds[0] && lon <= bounds[2] && lat >= bounds[1] && lat <= bounds[3]
 
-    /** A minimal MapLibre style with this layer as a single raster source. */
-    fun styleJson(): String = """
+    /** State layers sit on top of the national topo, so the map isn't blank outside the state. */
+    private val fallback: BaseLayer? get() = if (this in listOf(NSW_TOPO, QLD_TOPO, TAS_TOPO)) AUS_TOPO else null
+
+    private fun source(l: BaseLayer) = """
+            {
+              "type": "raster",
+              "tiles": ["${l.tileUrl}"],
+              "tileSize": 256,
+              "maxzoom": ${l.maxZoom},
+              "bounds": [${l.bounds.joinToString(",")}],
+              "attribution": "${l.attribution.replace("\"", "\\\"")}"
+            }"""
+
+    /** A minimal MapLibre style: this layer as a raster source, over the national topo where needed. */
+    fun styleJson(): String {
+        val fb = fallback
+        val sources = buildString {
+            append("\"base\": ${source(this@BaseLayer)}")
+            if (fb != null) append(", \"fallback\": ${source(fb)}")
+        }
+        val fbLayer = if (fb != null) """{ "id": "fallback", "type": "raster", "source": "fallback" },""" else ""
+        return """
         {
           "version": 8,
           "glyphs": "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
-          "sources": {
-            "base": {
-              "type": "raster",
-              "tiles": ["$tileUrl"],
-              "tileSize": 256,
-              "maxzoom": $maxZoom,
-              "bounds": [${bounds.joinToString(",")}],
-              "attribution": "${attribution.replace("\"", "\\\"")}"
-            }
-          },
+          "sources": { $sources },
           "layers": [
             { "id": "background", "type": "background", "paint": { "background-color": "#efeadf" } },
+            $fbLayer
             { "id": "base", "type": "raster", "source": "base" }
           ]
         }
-    """.trimIndent()
+        """.trimIndent()
+    }
 }

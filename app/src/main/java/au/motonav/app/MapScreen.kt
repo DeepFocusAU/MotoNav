@@ -161,7 +161,10 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     val simulator = remember(activeTrack) { activeTrack?.let { TrackSimulator(it) } }
     // The track being followed (the same one the simulator rides).
     val follower = remember(activeTrack) { activeTrack?.let { TrackFollower(it) } }
-    var followTrack by remember { mutableStateOf(true) }
+    // Following a track (distance to go, off-track alert) is something you choose: My tracks > Follow,
+    // or starting a route. Nothing is followed just because it is shown on the map.
+    var followTrack by remember { mutableStateOf(false) }
+    var routeSaved by remember { mutableStateOf(false) }
 
     // Latest position, from GPS or the simulator: drives the dashboard.
     var fix by remember { mutableStateOf<Location?>(null) }
@@ -277,7 +280,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         if (hasLocation && prefs.getBoolean("track_history", false) && !Recorder.state.value.recording) setRecording(true)
     }
 
-    fun startRoute(dest: LatLng, profile: RouteProfile, reroute: Boolean = false) {
+    fun startRoute(dest: LatLng, profile: RouteProfile, reroute: Boolean = false, fromSaved: Boolean = false) {
         if (!Router.available(context)) {
             Toast.makeText(context, "No offline routing data on this phone yet", Toast.LENGTH_LONG).show()
             return
@@ -291,6 +294,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 .onSuccess { r ->
                     activeRoute = r
                     followTrack = true
+                    if (!reroute) routeSaved = fromSaved
                     simRunning = false
                     if (!reroute) zoomTarget = GpxData("", listOf(r.track), emptyList())
                     if (reroute) say("Rerouting", "reroute")
@@ -683,7 +687,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                         }
                     }
                     androidx.compose.material3.IconButton(
-                        onClick = { activeRoute = null; simRunning = false; navMode = false; simMode = false; fix = null },
+                        onClick = { activeRoute = null; simRunning = false; navMode = false; simMode = false; fix = null; followTrack = false },
                         modifier = Modifier.size(36.dp),
                     ) { Icon(Icons.Filled.Close, contentDescription = "End route", tint = Color.White) }
                 }
@@ -1086,8 +1090,8 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                         if (routing) Text("Working it out…", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { activeRoute = null; simRunning = false }) { Text("Cancel") }
-                        TextButton(enabled = !routing, onClick = { saveRouteOpen = true }) { Text("Save") }
+                        TextButton(onClick = { activeRoute = null; simRunning = false; followTrack = false }) { Text("Cancel") }
+                        if (!routeSaved) TextButton(enabled = !routing, onClick = { saveRouteOpen = true }) { Text("Save") }
                         Button(enabled = !routing, onClick = { navMode = true }) { Text("Start") }
                     }
                 }
@@ -1133,6 +1137,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 onSave = { name ->
                     items = library.saveRoute(items, r, name)
                     saveRouteOpen = false
+                    routeSaved = true
                     Toast.makeText(context, "Saved to My tracks > Routes", Toast.LENGTH_SHORT).show()
                 },
                 onCancel = { saveRouteOpen = false },
@@ -1152,15 +1157,6 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     .border(3.dp, Color(0xFFFF6D00), RoundedCornerShape(4.dp))
                     .onGloballyPositioned { areaFrame = it.boundsInRoot() },
             )
-            Surface(
-                Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 16.dp),
-                shape = RoundedCornerShape(16.dp),
-                color = Color.White.copy(alpha = 0.9f),
-                contentColor = Color.Black,
-            ) {
-                Text("Move the map so the frame covers the area", modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.labelLarge)
-            }
             val frame = areaFrame
             val bounds = if (m != null && frame != null) {
                 val nw = m.projection.fromScreenLocation(PointF(frame.left, frame.top))
@@ -1177,6 +1173,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             ) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Download maps", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Move and zoom the map so the orange frame covers the area.", style = MaterialTheme.typography.bodySmall)
                     choices.forEach { l ->
                         Row(Modifier.fillMaxWidth().clickable { areaLayer = l }, verticalAlignment = Alignment.CenterVertically) {
                             androidx.compose.material3.RadioButton(selected = chosen == l, onClick = { areaLayer = l })
@@ -1302,7 +1299,20 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     showLibrary = false
                     item.data.tracks.firstOrNull()?.points?.lastOrNull()?.let { end ->
                         val prof = RouteProfile.entries.firstOrNull { it.name == item.profile } ?: routeProfile
-                        startRoute(LatLng(end.lat, end.lon), prof)
+                        startRoute(LatLng(end.lat, end.lon), prof, fromSaved = true)
+                    }
+                },
+                onFollow = { item ->
+                    showLibrary = false
+                    if (!item.visible) items = library.setVisible(items, item.id, true)
+                    val vis = items.visibleGpx()
+                    val idx = vis?.tracks?.indexOfFirst { t -> item.data.tracks.firstOrNull()?.let { it.points == t.points } == true } ?: -1
+                    if (idx >= 0) {
+                        activeRoute = null
+                        simTrackIndex = idx
+                        followTrack = true
+                        simRunning = false
+                        Toast.makeText(context, "Following ${item.name}", Toast.LENGTH_SHORT).show()
                     }
                 },
                 onWptToggle = { ref, v -> items = library.setWaypointVisible(items, ref.item.id, ref.index, v) },

@@ -108,6 +108,7 @@ fun LibraryPage(
     onRename: (LibraryItem, String) -> Unit,
     onDelete: (LibraryItem) -> Unit,
     onNavigate: (LibraryItem) -> Unit,
+    onFollow: (LibraryItem) -> Unit,
     onWptToggle: (WaypointRef, Boolean) -> Unit,
     onWptZoom: (GpxWaypoint) -> Unit,
     onWptRename: (WaypointRef, String) -> Unit,
@@ -219,6 +220,7 @@ fun LibraryPage(
                                     )
                                 }
                                 if (isRoutes) TextButton(onClick = { onNavigate(item) }) { Text("Go") }
+                                else TextButton(onClick = { onFollow(item) }) { Text("Follow") }
                                 IconButton(onClick = { renaming = item }) { Icon(Icons.Filled.Edit, contentDescription = "Rename") }
                                 IconButton(onClick = { deleting = item }) { Icon(Icons.Filled.Delete, contentDescription = "Delete") }
                             }
@@ -423,7 +425,7 @@ fun SettingsPage(
 
             Section("About")
             Text(
-                "MotoNav $version\nOpen source ADV navigation for NSW and Victoria.\n" +
+                "MotoNav $version\nOpen source ADV navigation for Australia.\n" +
                     "Maps: NSW Spatial Services (CC BY 4.0), OpenTopoMap, © OpenStreetMap contributors.",
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
