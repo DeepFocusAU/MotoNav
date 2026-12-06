@@ -16,6 +16,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -64,6 +65,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import org.maplibre.android.camera.CameraPosition
+import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.location.LocationComponentActivationOptions
 import org.maplibre.android.location.modes.CameraMode
@@ -179,6 +181,11 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         val m = map
         val s = style
         if (m == null || s == null) return@LaunchedEffect
+        // Sit the rider in the lower-middle of the clear map area, above the bottom controls.
+        val density = context.resources.displayMetrics.density
+        m.moveCamera(
+            CameraUpdateFactory.paddingTo(0.0, 160.0 * density, 0.0, (if (simMode) 300.0 else 120.0) * density)
+        )
         if (simMode) {
             m.enableLocation(context, s, useGps = false)
             simulator?.let {
@@ -189,6 +196,8 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             m.locationComponent.cameraMode = CameraMode.TRACKING_GPS
         } else if (hasLocation) {
             m.enableLocation(context, s, useGps = true)
+            // Back from the simulator: north up again.
+            m.animateCamera(CameraUpdateFactory.bearingTo(0.0))
         }
     }
 
@@ -438,7 +447,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             )
         }
 
-        // Simulator controls.
+        // Simulator controls: a compact strip at the bottom, so the rider stays visible above it.
         if (simMode && simulator != null) {
             Card(
                 modifier = Modifier
@@ -447,35 +456,20 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     .padding(start = 12.dp, end = 12.dp, bottom = fabSize + 96.dp)
                     .fillMaxWidth(),
             ) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        simulator.track.name,
-                        style = MaterialTheme.typography.titleMedium,
+                        simulator.track.name + if ((gpx?.tracks?.size ?: 0) > 1) "  ▾" else "",
+                        modifier = Modifier.clickableIf((gpx?.tracks?.size ?: 0) > 1) { showTrackPicker = true },
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                     )
-                    Text(
-                        "%.1f of %.1f km at %d km/h".format(simDistanceM / 1000, simulator.totalM / 1000, simSpeedKmh),
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
-                    Row(
-                        Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        listOf(40, 60, 80, 110, 300).forEach { v ->
-                            FilterChip(
-                                selected = simSpeedKmh == v,
-                                onClick = { simSpeedKmh = v },
-                                label = { Text(if (v == 300) "Fast" else "$v") },
-                            )
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = {
                             if (simulator.finished) simulator.reset()
                             simRunning = !simRunning
-                        }) { Text(if (simRunning) "Pause" else if (simulator.finished) "Restart" else "Play") }
-                        OutlinedButton(onClick = {
+                        }) { Text(if (simRunning) "Pause" else if (simulator.finished) "Again" else "Play", maxLines = 1) }
+                        TextButton(onClick = {
                             simRunning = false
                             simulator.reset()
                             simDistanceM = 0.0
@@ -485,9 +479,20 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                                     it.cameraMode = CameraMode.TRACKING_GPS
                                 }
                             }
-                        }) { Text("Start") }
-                        if ((gpx?.tracks?.size ?: 0) > 1) {
-                            OutlinedButton(onClick = { showTrackPicker = true }) { Text("Track") }
+                        }) { Text("⏮", style = MaterialTheme.typography.titleLarge) }
+                        Text(
+                            "%.1f / %.1f km".format(simDistanceM / 1000, simulator.totalM / 1000),
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 1,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(60, 100, 300).forEach { v ->
+                            FilterChip(
+                                selected = simSpeedKmh == v,
+                                onClick = { simSpeedKmh = v },
+                                label = { Text(if (v == 300) "Fast" else "$v km/h", maxLines = 1) },
+                            )
                         }
                     }
                 }
@@ -591,3 +596,6 @@ private fun Context.buzz() {
         v.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 400, 200, 400), -1))
     }
 }
+
+private fun Modifier.clickableIf(enabled: Boolean, onClick: () -> Unit): Modifier =
+    if (enabled) this.clickable(onClick = onClick) else this
