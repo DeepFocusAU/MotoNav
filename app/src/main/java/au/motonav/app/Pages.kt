@@ -77,6 +77,8 @@ fun FullScreenPage(
                         title,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
                     actions()
@@ -130,11 +132,8 @@ fun LibraryPage(
         onClose = onClose,
         actions = {
             if (items.isNotEmpty()) TextButton(onClick = { clearingAll = true }) { Text("Clear all") }
-            TextButton(onClick = onImport) {
-                Icon(Icons.Filled.Add, contentDescription = null)
-                Spacer(Modifier.width(4.dp))
-                Text("Import")
-            }
+            // Icon only, so the title fits on one line at 320 dp.
+            IconButton(onClick = onImport) { Icon(Icons.Filled.Add, contentDescription = "Import GPX") }
         },
     ) {
         Column {
@@ -291,7 +290,7 @@ fun LibraryPage(
             title = { Text("Clear all?") },
             text = {
                 Text(
-                    "This deletes $tracks tracks, $routes routes and $wpts waypoints from this phone. It can't be undone.\n\n" +
+                    "This deletes ${plural(tracks, "track")}, ${plural(routes, "route")} and ${plural(wpts, "waypoint")} from this phone. It can't be undone.\n\n" +
                         "Downloaded maps are kept, so the areas you saved still work offline.",
                 )
             },
@@ -531,3 +530,5 @@ fun SearchPage(
         }
     }
 }
+
+private fun plural(n: Int, word: String) = "%,d %s%s".format(n, word, if (n == 1) "" else "s")
