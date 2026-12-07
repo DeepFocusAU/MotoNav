@@ -58,7 +58,7 @@ data class OfflineArea(
 class OfflineMaps(private val ctx: Context) {
     private val om = OfflineManager.getInstance(ctx)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val doneFile = File(ctx.filesDir, "offline-tiles.txt")
+    private val doneFile = File(ctx.filesDir, "offline-tiles-v2.txt")  // v1 tiles went where the map never read them
     private val done: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
     private val queue = ConcurrentLinkedDeque<Pair<String, String>>()  // tile key (LAYER/z/x/y), label
     private val queuedKeys: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
@@ -82,13 +82,13 @@ class OfflineMaps(private val ctx: Context) {
             override fun onError(message: String) = Unit
         })
         scope.launch {
-            // Older builds saved NSW Topo keys as z/x/y.
             if (doneFile.exists()) doneFile.forEachLine { l ->
                 val k = l.substringBefore(' ').trim()
-                if (k.isNotBlank()) done += if (k[0].isDigit()) "NSW_TOPO/$k" else k
+                if (k.isNotBlank()) done += k
             }
+            File(ctx.filesDir, "offline-tiles.txt").delete()
             areas = loadAreas()
-            savedBytes = prefs.getLong("offline_bytes", 0)
+            savedBytes = prefs.getLong("offline_bytes_v2", 0)
             publish()
         }
     }
@@ -263,7 +263,6 @@ class OfflineMaps(private val ctx: Context) {
         publish()
         if (worker?.isActive == true) return
         worker = scope.launch {
-            val far = System.currentTimeMillis() + 365L * 24 * 3600 * 1000
             while (isActive && queue.isNotEmpty()) {
                 if (!canDownload()) { publish(); delay(15_000); continue }
                 // Up to 6 tiles at a time.
@@ -277,7 +276,7 @@ class OfflineMaps(private val ctx: Context) {
                         val url = layer.tileUrl.replace("{z}", z).replace("{x}", x).replace("{y}", y)
                         val data = fetch(url)
                         if (data != null) {
-                            om.putResourceWithUrl(url, data, System.currentTimeMillis(), far, "", false)
+                            TileStore.save(layer, z.toInt(), x.toInt(), y.toInt(), data)
                             synchronized(this@OfflineMaps) {
                                 savedBytes += data.size
                                 sessionDone++
@@ -289,10 +288,10 @@ class OfflineMaps(private val ctx: Context) {
                     }
                 }
                 jobs.forEach { it.join() }
-                if (sessionDone % 20 == 0) prefs.edit().putLong("offline_bytes", savedBytes).apply()
+                if (sessionDone % 20 == 0) prefs.edit().putLong("offline_bytes_v2", savedBytes).apply()
                 publish()
             }
-            prefs.edit().putLong("offline_bytes", savedBytes).apply()
+            prefs.edit().putLong("offline_bytes_v2", savedBytes).apply()
             current = ""
             publish()
         }
@@ -342,8 +341,9 @@ class OfflineMaps(private val ctx: Context) {
     fun clearSaved() {
         queue.clear(); queuedKeys.clear(); done.clear()
         doneFile.delete()
+        TileStore.clear()
         savedBytes = 0; sessionDone = 0
-        prefs.edit().putLong("offline_bytes", 0).apply()
+        prefs.edit().putLong("offline_bytes_v2", 0).apply()
         om.clearAmbientCache(object : OfflineManager.FileSourceCallback {
             override fun onSuccess() = Unit
             override fun onError(message: String) = Unit

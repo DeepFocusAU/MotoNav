@@ -13,8 +13,8 @@ android {
         // Galaxy Note 10 ships Android 9 (API 28) and updates to Android 12 (API 31).
         minSdk = 26
         targetSdk = 35
-        versionCode = 40
-        versionName = "0.12.2-dev"
+        versionCode = 41
+        versionName = "0.12.3-dev"
         // Phones only: 64-bit ARM. Dropping x86/32-bit native libraries cuts the APK size a lot.
         ndk { abiFilters += listOf("arm64-v8a") }
     }
@@ -65,6 +65,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
 
     implementation("org.maplibre.gl:android-sdk:11.8.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.github.rallista:valhalla-mobile:0.6.6")
     implementation("io.github.rallista:valhalla-models:0.6.0")
     implementation("io.github.rallista:valhalla-models-config:0.6.0")

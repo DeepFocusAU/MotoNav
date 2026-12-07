@@ -921,6 +921,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 simRunning = false
                 sim.reset()
                 simDistanceM = 0.0
+                fix = sim.locationAt(0.0, 0.0)
                 map?.locationComponent?.let {
                     if (it.isLocationComponentActivated) {
                         it.forceLocationUpdate(sim.locationAt(0.0, 0.0))
