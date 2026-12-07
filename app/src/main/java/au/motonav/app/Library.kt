@@ -158,6 +158,12 @@ class Library(private val ctx: Context) {
         return save(items.filter { it.id != id })
     }
 
+    /** Delete every track, route and waypoint. Saved map tiles are separate and are kept. */
+    fun clearAll(items: List<LibraryItem>): List<LibraryItem> {
+        items.forEach { File(dir, "${it.id}.gpx").delete() }
+        return save(emptyList())
+    }
+
     private fun save(items: List<LibraryItem>): List<LibraryItem> {
         val arr = JSONArray()
         items.forEach {

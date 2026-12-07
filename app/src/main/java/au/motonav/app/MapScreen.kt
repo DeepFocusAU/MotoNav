@@ -1407,6 +1407,10 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 onZoom = { item -> zoomTarget = item.data; showLibrary = false },
                 onRename = { item, name -> items = library.rename(items, item.id, name) },
                 onDelete = { item -> items = library.delete(items, item.id); simTrackIndex = 0; simRunning = false },
+                onClearAll = {
+                    items = library.clearAll(items); simTrackIndex = 0; simRunning = false; followTrack = false
+                    notify("Tracks, routes and waypoints cleared. Downloaded maps kept.")
+                },
             )
         }
         if (showSettings) {

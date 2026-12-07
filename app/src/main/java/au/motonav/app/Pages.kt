@@ -107,6 +107,7 @@ fun LibraryPage(
     onZoom: (LibraryItem) -> Unit,
     onRename: (LibraryItem, String) -> Unit,
     onDelete: (LibraryItem) -> Unit,
+    onClearAll: () -> Unit,
     onNavigate: (LibraryItem) -> Unit,
     onFollow: (LibraryItem) -> Unit,
     onWptToggle: (WaypointRef, Boolean) -> Unit,
@@ -119,6 +120,7 @@ fun LibraryPage(
     var source by remember { mutableStateOf(0) }  // 0 all, 1 recorded in MotoNav, 2 imported
     var renaming by remember { mutableStateOf<LibraryItem?>(null) }
     var deleting by remember { mutableStateOf<LibraryItem?>(null) }
+    var clearingAll by remember { mutableStateOf(false) }
     var renamingWpt by remember { mutableStateOf<WaypointRef?>(null) }
     var deletingWpt by remember { mutableStateOf<WaypointRef?>(null) }
     val date = remember { SimpleDateFormat("d MMM yyyy", Locale.getDefault()) }
@@ -127,6 +129,7 @@ fun LibraryPage(
         title = "My tracks",
         onClose = onClose,
         actions = {
+            if (items.isNotEmpty()) TextButton(onClick = { clearingAll = true }) { Text("Clear all") }
             TextButton(onClick = onImport) {
                 Icon(Icons.Filled.Add, contentDescription = null)
                 Spacer(Modifier.width(4.dp))
@@ -278,6 +281,23 @@ fun LibraryPage(
     }
     renamingWpt?.let { ref ->
         NameDialog("Rename waypoint", ref.wpt.name, onSave = { onWptRename(ref, it); renamingWpt = null }, onCancel = { renamingWpt = null })
+    }
+    if (clearingAll) {
+        val tracks = items.count { it.kind == ItemKind.TRACK || it.kind == ItemKind.RECORDED }
+        val routes = items.count { it.kind == ItemKind.ROUTE }
+        val wpts = items.sumOf { it.data.waypoints.size }
+        AlertDialog(
+            onDismissRequest = { clearingAll = false },
+            title = { Text("Clear all?") },
+            text = {
+                Text(
+                    "This deletes $tracks tracks, $routes routes and $wpts waypoints from this phone. It can't be undone.\n\n" +
+                        "Downloaded maps are kept, so the areas you saved still work offline.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { onClearAll(); clearingAll = false }) { Text("Delete all") } },
+            dismissButton = { TextButton(onClick = { clearingAll = false }) { Text("Cancel") } },
+        )
     }
     deleting?.let { item ->
         AlertDialog(
