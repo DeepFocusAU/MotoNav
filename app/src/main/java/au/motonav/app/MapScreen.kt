@@ -54,6 +54,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -150,6 +151,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     var simTrackIndex by remember { mutableStateOf(0) }
     var simSpeedKmh by remember { mutableStateOf(SIM_MAX_KMH) }
     var simDistanceM by remember { mutableStateOf(0.0) }
+    var corridorTiles by remember { mutableStateOf(0) }  // tiles queued for the route's 5 km corridor
     var showTrackPicker by remember { mutableStateOf(false) }
     // Turn-by-turn route, when one is active. It takes over from the GPX track for following and SIM.
     var activeRoute by remember { mutableStateOf<RouteResult?>(null) }
@@ -403,7 +405,9 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     // The route (or the track being ridden in SIM): every topo tile within 5 km, at full resolution.
     LaunchedEffect(activeRoute, if (simMode) activeTrack else null, layer) {
         val t = activeRoute?.track ?: (if (simMode) activeTrack else null) ?: return@LaunchedEffect
+        corridorTiles = 0
         val n = offline.enqueueCorridor(t.points, if (activeRoute != null) "5 km around route" else "5 km around ${t.name}", layer)
+        corridorTiles = n
         if (n > 0) Toast.makeText(
             context,
             "Saving maps 5 km either side: %,d tiles%s".format(
@@ -933,7 +937,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .navigationBarsPadding()
-                    .padding(start = 12.dp, bottom = BUTTON_SIZE + 56.dp),
+                    .padding(start = 12.dp, bottom = BUTTON_SIZE + 80.dp),
                 shape = RoundedCornerShape(28.dp),
                 shadowElevation = 4.dp,
                 color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -974,6 +978,39 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                         ) {
                             Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.MoreVert, contentDescription = "Simulator settings") }
                         }
+                    }
+                }
+            }
+            // Progress strip: how far along the ride, and how much of the 5 km map corridor is saved.
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .navigationBarsPadding()
+                    .padding(start = 12.dp, end = 12.dp + BUTTON_SIZE + 8.dp, bottom = BUTTON_SIZE + 20.dp)
+                    .fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                color = Color.White.copy(alpha = 0.85f),
+                contentColor = Color.Black,
+            ) {
+                Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    val rideF = if (sim.totalM > 0) (simDistanceM / sim.totalM).toFloat().coerceIn(0f, 1f) else 0f
+                    Text("Ride %.0f%% · %.0f of %.0f km".format(rideF * 100, simDistanceM / 1000, sim.totalM / 1000), fontSize = 11.sp, lineHeight = 12.sp, maxLines = 1)
+                    LinearProgressIndicator(progress = { rideF }, modifier = Modifier.fillMaxWidth().height(4.dp))
+                    if (corridorTiles > 0) {
+                        val st = offlineStatus
+                        val left = minOf(st.queued, corridorTiles)
+                        val mapF = ((corridorTiles - left).toFloat() / corridorTiles).coerceIn(0f, 1f)
+                        Text(
+                            "Maps %.0f%% · %,d of %,d tiles%s".format(
+                                mapF * 100, corridorTiles - left, corridorTiles,
+                                when { st.paused -> " · paused"; st.waitingForWifi -> " · waiting for Wi-Fi"; else -> "" },
+                            ),
+                            fontSize = 11.sp, lineHeight = 12.sp, maxLines = 1,
+                        )
+                        LinearProgressIndicator(
+                            progress = { mapF }, color = Color(0xFF2E7D32),
+                            modifier = Modifier.fillMaxWidth().height(4.dp),
+                        )
                     }
                 }
             }
