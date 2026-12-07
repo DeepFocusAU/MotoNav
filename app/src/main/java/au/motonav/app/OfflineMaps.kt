@@ -123,6 +123,63 @@ class OfflineMaps(private val ctx: Context) {
         kick()
     }
 
+    /**
+     * Every tile within [radiusM] of a route, at full resolution, for the topo layers that allow
+     * bulk downloads. Where [layer] can't be bulk-downloaded (OpenTopoMap, OSM), the best allowed
+     * topo is saved instead: the state layer where it covers, otherwise Australia Topo.
+     * Returns the number of tiles queued.
+     */
+    suspend fun enqueueCorridor(points: List<GpxPoint>, label: String, layer: BaseLayer, radiusM: Double = 5000.0): Int =
+        kotlinx.coroutines.withContext(Dispatchers.Default) {
+            if (points.size < 2) return@withContext 0
+            val keys = LinkedHashSet<String>()
+            for (z in CORRIDOR_MIN_ZOOM..MAX_CORRIDOR_ZOOM) {
+                val n = 2.0.pow(z)
+                val zoomKeys = HashSet<Long>()
+                // Walk the route in steps no longer than a tile, marking every tile within the radius.
+                val midLat = points[points.size / 2].lat
+                val tileM = 40_075_016.0 * cos(midLat * PI / 180) / n
+                val step = minOf(tileM, radiusM)
+                for (i in 0 until points.size - 1) {
+                    val a = points[i]; val b = points[i + 1]
+                    val d = TrackSimulator.distanceM(a, b)
+                    val parts = maxOf(1, kotlin.math.ceil(d / step).toInt())
+                    for (k in 0..parts) {
+                        val f = k.toDouble() / parts
+                        val lat = a.lat + (b.lat - a.lat) * f
+                        val lon = a.lon + (b.lon - a.lon) * f
+                        val dLat = radiusM / 111_320.0
+                        val dLon = radiusM / (111_320.0 * cos(lat * PI / 180))
+                        val x0 = lonToX(lon - dLon, z); val x1 = lonToX(lon + dLon, z)
+                        val y0 = latToY(lat + dLat, z); val y1 = latToY(lat - dLat, z)
+                        for (x in x0..x1) for (y in y0..y1) zoomKeys += x.toLong() * n.toLong() + y
+                    }
+                }
+                for (xy in zoomKeys) {
+                    val x = (xy / n.toLong()).toInt(); val y = (xy % n.toLong()).toInt()
+                    val lon = (x + 0.5) / n * 360 - 180
+                    val lat = Math.toDegrees(kotlin.math.atan(kotlin.math.sinh(PI * (1 - 2 * (y + 0.5) / n))))
+                    val l = corridorLayer(layer, z, lat, lon) ?: continue
+                    keys += "${l.name}/$z/$x/$y"
+                }
+                if (keys.size > MAX_AREA_TILES) break  // stop adding finer zooms past the cap
+            }
+            keys.forEach { k ->
+                val (ln, z, x, y) = k.split('/')
+                add(BaseLayer.valueOf(ln), z.toInt(), x.toInt(), y.toInt(), label)
+            }
+            kick()
+            keys.size
+        }
+
+    /** Which bulk-downloadable topo to save for a tile on a route corridor, or null for none. */
+    private fun corridorLayer(layer: BaseLayer, z: Int, lat: Double, lon: Double): BaseLayer? {
+        val candidates = if (layer.bulkOk && layer != BaseLayer.AUS_TOPO) listOf(layer)
+        else listOf(BaseLayer.NSW_TOPO, BaseLayer.QLD_TOPO, BaseLayer.TAS_TOPO)
+        candidates.firstOrNull { it.covers(lat, lon) && z >= it.minZoom && z <= it.maxZoom }?.let { return it }
+        return if (z <= BaseLayer.AUS_TOPO.maxZoom) BaseLayer.AUS_TOPO else null
+    }
+
     /** Download a whole area at full resolution (zoom 6 up to the layer's most detailed zoom). */
     fun downloadArea(b: LatLngBounds, layer: BaseLayer, name: String): Boolean {
         if (!layer.bulkOk) return false
@@ -294,6 +351,8 @@ class OfflineMaps(private val ctx: Context) {
         const val MAX_ZOOM = 15
         const val MAX_VIEW_TILES = 20_000L
         const val AREA_MIN_ZOOM = 6
+        const val CORRIDOR_MIN_ZOOM = 6
+        const val MAX_CORRIDOR_ZOOM = 16
         /** About 2.5 to 5 GB at typical topo tile sizes. */
         const val MAX_AREA_TILES = 150_000L
         const val AVG_TILE_BYTES = 25_000L

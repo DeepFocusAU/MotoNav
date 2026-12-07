@@ -148,7 +148,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     var simEnabled by remember { mutableStateOf(prefs.getBoolean("sim_enabled", false)) }
     var simRunning by remember { mutableStateOf(false) }
     var simTrackIndex by remember { mutableStateOf(0) }
-    var simSpeedKmh by remember { mutableStateOf(60) }
+    var simSpeedKmh by remember { mutableStateOf(SIM_MAX_KMH) }
     var simDistanceM by remember { mutableStateOf(0.0) }
     var showTrackPicker by remember { mutableStateOf(false) }
     // Turn-by-turn route, when one is active. It takes over from the GPX track for following and SIM.
@@ -396,10 +396,21 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     }
 
     // Background topo download: a corridor along the visible tracks and the active route.
-    LaunchedEffect(gpx, activeRoute, layer) {
+    LaunchedEffect(gpx, layer) {
         if (!layer.bulkOk) return@LaunchedEffect
         gpx?.tracks?.forEach { offline.enqueueTrack(it.points, it.name, layer) }
-        activeRoute?.let { offline.enqueueTrack(it.points, "Route", layer) }
+    }
+    // The route (or the track being ridden in SIM): every topo tile within 5 km, at full resolution.
+    LaunchedEffect(activeRoute, if (simMode) activeTrack else null, layer) {
+        val t = activeRoute?.track ?: (if (simMode) activeTrack else null) ?: return@LaunchedEffect
+        val n = offline.enqueueCorridor(t.points, if (activeRoute != null) "5 km around route" else "5 km around ${t.name}", layer)
+        if (n > 0) Toast.makeText(
+            context,
+            "Saving maps 5 km either side: %,d tiles%s".format(
+                n, if (layer.bulkOk) "" else " (${layer.label} can't be bulk saved, so topo is saved instead)",
+            ),
+            Toast.LENGTH_LONG,
+        ).show()
     }
 
     // Live GPS for the dashboard (the map dot has its own engine).
@@ -981,13 +992,13 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.Bold,
                             )
-                            Text("Speed", style = MaterialTheme.typography.titleSmall)
+                            Text("Speed (km/h)", style = MaterialTheme.typography.titleSmall)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf(60, 100, 300).forEach { v ->
+                                listOf(60, 100, 300, SIM_MAX_KMH).forEach { v ->
                                     FilterChip(
                                         selected = simSpeedKmh == v,
                                         onClick = { simSpeedKmh = v },
-                                        label = { Text(if (v == 300) "Fast" else "$v km/h", maxLines = 1) },
+                                        label = { Text(when (v) { 300 -> "Fast"; SIM_MAX_KMH -> "Max"; else -> "$v" }, maxLines = 1) },
                                     )
                                 }
                             }
@@ -1428,6 +1439,8 @@ private fun rememberMapViewWithLifecycle(): MapView {
 }
 
 private const val OFF_TRACK_M = 100.0
+/** The simulator's "Max" speed: a long route plays back in about an hour. */
+private const val SIM_MAX_KMH = 2000
 
 /** One size for every round map button, so the left and right sides line up. */
 private val BUTTON_SIZE = 52.dp
