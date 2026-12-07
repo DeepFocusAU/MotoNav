@@ -14,7 +14,6 @@ import android.os.VibrationEffect
 import android.speech.tts.TextToSpeech
 import android.os.Vibrator
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -129,6 +128,9 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     var place by remember { mutableStateOf<PlaceInfo?>(null) }
     var placeRouteStep by remember { mutableStateOf(false) }
     var metersPerPixel by remember { mutableStateOf(0.0) }
+    // Short messages, shown at the top of the map (a toast would sit behind the dash strip).
+    var notice by remember { mutableStateOf<String?>(null) }
+    fun notify(m: String) { notice = m }
     var lastGestureMs by remember { mutableStateOf(0L) }
     // Save-a-waypoint popup (long-press your location, or Save on a dropped pin).
     var saveWptAt by remember { mutableStateOf<GpxPoint?>(null) }
@@ -217,7 +219,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             if (ok > 0) append("Added $ok file${if (ok > 1) "s" else ""}: $tracks tracks, $wpts waypoints")
             if (failed.isNotEmpty()) { if (ok > 0) append(". "); append("Couldn't read ${failed.joinToString()}") }
         }
-        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+        notify(msg)
     }
     fun importGpx(uri: Uri) = importGpx(listOf(uri))
 
@@ -263,11 +265,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             val saved = Recorder.stop(context)
             saved?.let { r -> runCatching { items = library.addBytes(r.gpx.toByteArray(), r.name, items, ItemKind.RECORDED) } }
             Recorder.clear()
-            Toast.makeText(
-                context,
-                saved?.let { "Ride saved to ${it.location} and My tracks" } ?: "Nothing recorded",
-                Toast.LENGTH_LONG,
-            ).show()
+            notify(saved?.let { "Ride saved to ${it.location} and My tracks" } ?: "Nothing recorded")
         } else {
             Recorder.start()
             if (!simMode) {
@@ -286,7 +284,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
 
     fun startRoute(dest: LatLng, profile: RouteProfile, reroute: Boolean = false, fromSaved: Boolean = false) {
         if (!Router.available(context)) {
-            Toast.makeText(context, "No offline routing data on this phone yet", Toast.LENGTH_LONG).show()
+            notify("No offline routing data on this phone yet")
             return
         }
         val from = fix?.let { GpxPoint(it.latitude, it.longitude) }
@@ -303,7 +301,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     if (!reroute) zoomTarget = GpxData("", listOf(r.track), emptyList())
                     if (reroute) say("Rerouting", "reroute")
                 }
-                .onFailure { Toast.makeText(context, Router.friendlyError(it), Toast.LENGTH_LONG).show() }
+                .onFailure { notify(Router.friendlyError(it)) }
             routing = false
         }
     }
@@ -408,13 +406,9 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         corridorTiles = 0
         val n = offline.enqueueCorridor(t.points, if (activeRoute != null) "5 km around route" else "5 km around ${t.name}", layer)
         corridorTiles = n
-        if (n > 0) Toast.makeText(
-            context,
-            "Saving maps 5 km either side: %,d tiles%s".format(
+        if (n > 0) notify("Saving maps 5 km either side: %,d tiles%s".format(
                 n, if (layer.bulkOk) "" else " (${layer.label} can't be bulk saved, so topo is saved instead)",
-            ),
-            Toast.LENGTH_LONG,
-        ).show()
+            ))
     }
 
     // Live GPS for the dashboard (the map dot has its own engine).
@@ -640,7 +634,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         if (!cardShowing && simEnabled) Surface(
             onClick = {
                 if (!simMode && simulator == null) {
-                    Toast.makeText(context, "Open a GPX with a track to use the simulator", Toast.LENGTH_SHORT).show()
+                    notify("Open a GPX with a track to use the simulator")
                 } else {
                     simMode = !simMode
                     simRunning = false
@@ -675,23 +669,24 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 contentColor = Color.White,
             ) {
                 Row(Modifier.padding(start = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val nm = nextManeuver
+                    val arrived = progress?.let { it.remainingM < 60 } == true || (simMode && simulator?.finished == true)
+                    val nm = nextManeuver.takeIf { !arrived }
                     nm?.let { TurnArrow(it.second.type, Color.White, size = 36.dp); Spacer(Modifier.width(8.dp)) }
                     Column(Modifier.weight(1f)) {
                         Text(
-                            nm?.let { formatDistance(it.third) } ?: "%.1f km".format(r.lengthKm),
+                            if (arrived) "Arrived" else nm?.let { formatDistance(it.third) } ?: "%.1f km".format(r.lengthKm),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             lineHeight = 24.sp,
                         )
                         Text(
-                            nm?.second?.instruction ?: "Head to the route",
+                            if (arrived) "You've reached your destination" else nm?.second?.instruction ?: "Head to the route",
                             style = MaterialTheme.typography.bodyMedium,
                             lineHeight = 17.sp,
                             maxLines = 2,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         )
-                        progress?.let { p ->
+                        progress?.takeIf { !arrived }?.let { p ->
                             val remainingSec = if (r.lengthKm > 0) r.timeSec * (p.remainingM / 1000) / r.lengthKm else 0.0
                             val arrive = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
                                 .format(java.util.Date(System.currentTimeMillis() + (remainingSec * 1000).toLong()))
@@ -937,7 +932,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .navigationBarsPadding()
-                    .padding(start = 12.dp, bottom = BUTTON_SIZE + 80.dp),
+                    .padding(start = 12.dp, end = 12.dp + BUTTON_SIZE + 8.dp, bottom = BUTTON_SIZE + 80.dp),
                 shape = RoundedCornerShape(28.dp),
                 shadowElevation = 4.dp,
                 color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -965,7 +960,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     }
                     if (simBarVisible || !simRunning) {
                         Text(
-                            "%.1f / %.1f km".format(simDistanceM / 1000, sim.totalM / 1000),
+                            "%.0f / %.0f km".format(simDistanceM / 1000, sim.totalM / 1000),
                             modifier = Modifier.padding(horizontal = 12.dp),
                             style = MaterialTheme.typography.bodyLarge,
                             maxLines = 1,
@@ -1153,8 +1148,24 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             }
         }
 
-        // Scale bar, bottom left above My tracks.
-        if (metersPerPixel > 0 && pl == null && !(activeRoute != null && !navMode)) {
+        notice?.let { msg ->
+            LaunchedEffect(msg) { delay(4500); if (notice == msg) notice = null }
+            Surface(
+                onClick = { notice = null },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(start = 8.dp, end = 12.dp + BUTTON_SIZE + 8.dp, top = if (activeRoute != null && navMode) 112.dp else 8.dp)
+                    .fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xEE212121),
+                contentColor = Color.White,
+                shadowElevation = 4.dp,
+            ) { Text(msg, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium) }
+        }
+
+        // Scale bar, bottom left above My tracks (the SIM progress strip takes its place while simulating).
+        if (metersPerPixel > 0 && pl == null && !(activeRoute != null && !navMode) && !(simMode && simulator != null)) {
             val density = LocalDensity.current.density
             val maxM = metersPerPixel * 90 * density
             val nice = listOf(10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 20_000.0, 50_000.0, 100_000.0, 200_000.0)
@@ -1180,7 +1191,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 onSave = { name ->
                     items = library.addWaypoint(items, GpxWaypoint(at, name, ""))
                     saveWptAt = null
-                    Toast.makeText(context, "Saved to My tracks > Waypoints", Toast.LENGTH_SHORT).show()
+                    notify("Saved to My tracks > Waypoints")
                 },
                 onCancel = { saveWptAt = null },
             )
@@ -1193,7 +1204,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     items = library.saveRoute(items, r, name)
                     saveRouteOpen = false
                     routeSaved = true
-                    Toast.makeText(context, "Saved to My tracks > Routes", Toast.LENGTH_SHORT).show()
+                    notify("Saved to My tracks > Routes")
                 },
                 onCancel = { saveRouteOpen = false },
             )
@@ -1265,7 +1276,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                                 val name = "Area near %.2f, %.2f (%s)".format(c.latitude, c.longitude, chosen!!.label.substringBefore(" ("))
                                 offline.downloadArea(bounds, chosen, name)
                                 pickingArea = false
-                                Toast.makeText(context, "Downloading. Tap the ⬇ badge for progress.", Toast.LENGTH_LONG).show()
+                                notify("Downloading. Tap the ⬇ badge for progress.")
                             },
                         ) { Text("Download") }
                     }
@@ -1377,7 +1388,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                         simTrackIndex = idx
                         followTrack = true
                         simRunning = false
-                        Toast.makeText(context, "Following ${item.name}", Toast.LENGTH_SHORT).show()
+                        notify("Following ${item.name}")
                     }
                 },
                 onWptToggle = { ref, v -> items = library.setWaypointVisible(items, ref.item.id, ref.index, v) },

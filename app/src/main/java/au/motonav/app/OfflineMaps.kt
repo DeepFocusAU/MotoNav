@@ -132,14 +132,16 @@ class OfflineMaps(private val ctx: Context) {
     suspend fun enqueueCorridor(points: List<GpxPoint>, label: String, layer: BaseLayer, radiusM: Double = 5000.0): Int =
         kotlinx.coroutines.withContext(Dispatchers.Default) {
             if (points.size < 2) return@withContext 0
-            val keys = LinkedHashSet<String>()
+            // Each tile remembers how far along the route it is first needed, so the download can run
+            // from the start of the route to the end, every zoom of one stretch before the next.
+            val firstSeen = HashMap<String, Double>()
+            val dLat = radiusM / 111_320.0
             for (z in CORRIDOR_MIN_ZOOM..MAX_CORRIDOR_ZOOM) {
                 val n = 2.0.pow(z)
-                val zoomKeys = HashSet<Long>()
-                // Walk the route in steps no longer than a tile, marking every tile within the radius.
                 val midLat = points[points.size / 2].lat
                 val tileM = 40_075_016.0 * cos(midLat * PI / 180) / n
                 val step = minOf(tileM, radiusM)
+                var along = 0.0
                 for (i in 0 until points.size - 1) {
                     val a = points[i]; val b = points[i + 1]
                     val d = TrackSimulator.distanceM(a, b)
@@ -148,28 +150,30 @@ class OfflineMaps(private val ctx: Context) {
                         val f = k.toDouble() / parts
                         val lat = a.lat + (b.lat - a.lat) * f
                         val lon = a.lon + (b.lon - a.lon) * f
-                        val dLat = radiusM / 111_320.0
                         val dLon = radiusM / (111_320.0 * cos(lat * PI / 180))
                         val x0 = lonToX(lon - dLon, z); val x1 = lonToX(lon + dLon, z)
                         val y0 = latToY(lat + dLat, z); val y1 = latToY(lat - dLat, z)
-                        for (x in x0..x1) for (y in y0..y1) zoomKeys += x.toLong() * n.toLong() + y
+                        for (x in x0..x1) for (y in y0..y1) {
+                            val tLon = (x + 0.5) / n * 360 - 180
+                            val tLat = Math.toDegrees(kotlin.math.atan(kotlin.math.sinh(PI * (1 - 2 * (y + 0.5) / n))))
+                            val l = corridorLayer(layer, z, tLat, tLon) ?: continue
+                            firstSeen.putIfAbsent("${l.name}/$z/$x/$y", along + d * f)
+                        }
                     }
+                    along += d
                 }
-                for (xy in zoomKeys) {
-                    val x = (xy / n.toLong()).toInt(); val y = (xy % n.toLong()).toInt()
-                    val lon = (x + 0.5) / n * 360 - 180
-                    val lat = Math.toDegrees(kotlin.math.atan(kotlin.math.sinh(PI * (1 - 2 * (y + 0.5) / n))))
-                    val l = corridorLayer(layer, z, lat, lon) ?: continue
-                    keys += "${l.name}/$z/$x/$y"
-                }
-                if (keys.size > MAX_AREA_TILES) break  // stop adding finer zooms past the cap
+                if (firstSeen.size > MAX_AREA_TILES) break  // stop adding finer zooms past the cap
             }
-            keys.forEach { k ->
-                val (ln, z, x, y) = k.split('/')
-                add(BaseLayer.valueOf(ln), z.toInt(), x.toInt(), y.toInt(), label)
+            // 2 km stretches in route order; within a stretch, overview zooms first.
+            val ordered = firstSeen.entries.sortedWith(
+                compareBy<Map.Entry<String, Double>>({ (it.value / 2000).toInt() }, { it.key.split('/')[1].toInt() })
+            )
+            // Ahead of anything else waiting (even if already queued), first stretch first.
+            ordered.asReversed().forEach { (k, _) ->
+                if (k !in done) { queuedKeys += k; queue.addFirst(k to label) }
             }
             kick()
-            keys.size
+            firstSeen.size
         }
 
     /** Which bulk-downloadable topo to save for a tile on a route corridor, or null for none. */
@@ -262,10 +266,11 @@ class OfflineMaps(private val ctx: Context) {
             val far = System.currentTimeMillis() + 365L * 24 * 3600 * 1000
             while (isActive && queue.isNotEmpty()) {
                 if (!canDownload()) { publish(); delay(15_000); continue }
-                // Up to 4 tiles at a time.
-                val batch = (0 until 4).mapNotNull { queue.poll() }
+                // Up to 6 tiles at a time.
+                val batch = (0 until 6).mapNotNull { queue.poll() }
                 val jobs = batch.map { (key, label) ->
                     launch {
+                        if (key in done) return@launch  // queued twice (a route moved it to the front)
                         current = label
                         val (ln, z, x, y) = key.split('/')
                         val layer = BaseLayer.valueOf(ln)
