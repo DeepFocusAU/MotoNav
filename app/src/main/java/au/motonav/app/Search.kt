@@ -195,7 +195,31 @@ object PlaceSearch {
      * ("Fuel along your route"). The detail says how far along and how far off the route each one is.
      */
     suspend fun alongRoute(cat: Category, route: List<GpxPoint>, from: GpxPoint?): List<SearchResult> = withContext(Dispatchers.IO) {
-        if (route.size < 2) return@withContext emptyList()
+        alongRouteHits(cat, route, from, 3000)
+            .filter { it.alongM > -1000 }
+            .take(40)
+            .map { h ->
+                val where = (if (h.alongM < 1000) "Just ahead" else "%,.0f km along".format(h.alongM / 1000)) +
+                    (if (h.offM > 300) " · %.1f km off route".format(h.offM / 1000) else " · on route")
+                h.result.copy(detail = listOf(where, h.result.detail).filter { it.isNotBlank() }.joinToString(" · "))
+            }
+    }
+
+    /**
+     * The longest stretch of [route] with no fuel station within 1.5 km of it, in km, counting from the
+     * start and to the end. Null if the search couldn't be done.
+     */
+    suspend fun longestFuelGapKm(route: List<GpxPoint>): Double? = withContext(Dispatchers.IO) {
+        if (route.size < 2) return@withContext null
+        val total = route.zipWithNext { a, b -> TrackSimulator.distanceM(a, b) }.sum()
+        val hits = runCatching { alongRouteHits(Category.FUEL, route, null, 1500) }.getOrNull() ?: return@withContext null
+        val marks = listOf(0.0) + hits.map { it.alongM }.sorted() + total
+        marks.zipWithNext { a, b -> b - a }.maxOrNull()?.div(1000)
+    }
+
+    class RouteHit(val result: SearchResult, val alongM: Double, val offM: Double)
+
+    private fun alongRouteHits(cat: Category, route: List<GpxPoint>, from: GpxPoint?, radiusM: Int): List<RouteHit> {
         // Cumulative distance at each vertex, then a thinned copy (at most ~120 points) for the query.
         val cum = DoubleArray(route.size)
         for (i in 1 until route.size) cum[i] = cum[i - 1] + TrackSimulator.distanceM(route[i - 1], route[i])
@@ -206,7 +230,7 @@ object PlaceSearch {
         val line = thin.joinToString(",") { "%.4f,%.4f".format(java.util.Locale.ROOT, route[it].lat, route[it].lon) }
         val parts = cat.tags.joinToString("") { t ->
             val (k, v) = t.split('=')
-            "nwr[\"$k\"=\"$v\"](around:3000,$line);"
+            "nwr[\"$k\"=\"$v\"](around:$radiusM,$line);"
         }
         val ql = "[out:json][timeout:25];($parts);out center 300;"
         var body: String? = null
@@ -215,19 +239,12 @@ object PlaceSearch {
             try { body = post(URL(endpoint), "data=" + URLEncoder.encode(ql, "UTF-8")); break } catch (t: Throwable) { last = t }
         }
         val found = parseOverpass(body ?: throw (last ?: IllegalStateException("Along-route search failed")), cat, route.first(), limit = 300)
-        // Where along the route (nearest thinned vertex), skipping anything already behind the rider.
+        // Where along the route (nearest thinned vertex), measured from the rider if given.
         val startAt = from?.let { f -> thin.minByOrNull { TrackSimulator.distanceM(route[it], f) } }?.let { cum[it] } ?: 0.0
-        found.map { r ->
+        return found.map { r ->
             val i = thin.minByOrNull { TrackSimulator.distanceM(route[it], r.point) } ?: 0
-            Triple(r, cum[i] - startAt, TrackSimulator.distanceM(route[i], r.point))
-        }.filter { it.second > -1000 }
-            .sortedBy { it.second }
-            .take(40)
-            .map { (r, along, off) ->
-                val where = (if (along < 1000) "Just ahead" else "%,.0f km along".format(along / 1000)) +
-                    (if (off > 300) " · %.1f km off route".format(off / 1000) else " · on route")
-                r.copy(detail = listOf(where, r.detail).filter { it.isNotBlank() }.joinToString(" · "))
-            }
+            RouteHit(r, cum[i] - startAt, TrackSimulator.distanceM(route[i], r.point))
+        }.sortedBy { it.alongM }
     }
 
     private fun nearbyWithin(cat: Category, centre: GpxPoint, radiusM: Int): List<SearchResult> {

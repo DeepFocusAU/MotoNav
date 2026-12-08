@@ -161,6 +161,8 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     var plan by remember { mutableStateOf<RoutePlan?>(null) }
     val planToken = remember { intArrayOf(0) }
     var addingStop by remember { mutableStateOf(false) }
+    var fuelRangeKm by remember { mutableStateOf(prefs.getInt("fuel_range_km", 250)) }
+    var editFuelRange by remember { mutableStateOf(false) }
     var searchPins by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
     // Stops still ahead on the route being ridden (for rerouting), and its destination.
     var tripStops by remember { mutableStateOf<List<GpxPoint>>(emptyList()) }
@@ -536,6 +538,15 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         runCatching {
             m.animateCamera(CameraUpdateFactory.newLatLngBounds(b.build(), (36 * d).toInt(), (90 * d).toInt(), (36 * d).toInt(), (340 * d).toInt()), 600)
         }
+    }
+    // Fuel check for the picked route option (online only): the longest stretch without a servo.
+    LaunchedEffect(plan?.options, plan?.selected) {
+        val p = plan ?: return@LaunchedEffect
+        val i = p.selected
+        val r = p.chosen ?: return@LaunchedEffect
+        if (i in p.fuelGapKm || !PlaceSearch.online(context)) return@LaunchedEffect
+        val gap = PlaceSearch.longestFuelGapKm(r.points) ?: return@LaunchedEffect
+        plan = plan?.takeIf { it.options == p.options }?.let { it.copy(fuelGapKm = it.fuelGapKm + (i to gap)) } ?: plan
     }
     LaunchedEffect(style, searchPins) {
         style?.showSearchPins(searchPins)
@@ -1242,6 +1253,8 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 onSave = { saveRouteOpen = true },
                 onClose = { plan = null },
                 modifier = cardModifier,
+                fuelRangeKm = fuelRangeKm,
+                onFuelRange = { editFuelRange = true },
             )
         } else if (activeRoute != null && !navMode) {
             // A route is set but you left Nav: summary and Resume.
@@ -1291,6 +1304,12 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 Box(Modifier.width(widthDp).height(4.dp).background(Color(0xCC000000)))
             }
         }
+
+        if (editFuelRange) FuelRangeDialog(
+            current = fuelRangeKm,
+            onSave = { fuelRangeKm = it; prefs.edit().putInt("fuel_range_km", it).apply(); editFuelRange = false },
+            onCancel = { editFuelRange = false },
+        )
 
         // Save a waypoint with a name.
         saveWptAt?.let { at ->

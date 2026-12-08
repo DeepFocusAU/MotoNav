@@ -53,7 +53,7 @@ class ScreensTest {
     @Test fun routeOptions() = captureRoboImage("build/screens/2_route_options.png") {
         OnMap {
             RoutePlanCard(
-                RoutePlan("Royal Hotel Hill End", hillEnd, options = options, busy = false),
+                RoutePlan("Royal Hotel Hill End", hillEnd, options = options, busy = false, fuelGapKm = mapOf(0 to 83.0)),
                 RouteProfile.GRAVEL, true, {}, {}, {}, {}, {}, {}, {},
             )
         }
@@ -64,7 +64,7 @@ class ScreensTest {
             RoutePlanCard(
                 RoutePlan("Royal Hotel Hill End", hillEnd,
                     stops = listOf(SearchResult("Ampol Kelso", "Fuel", -33.41, 149.60, "Map", PlaceKind.FUEL)),
-                    options = options.take(1), busy = false),
+                    options = options.take(1), busy = false, fuelGapKm = mapOf(0 to 312.0)),
                 RouteProfile.ADVENTURE, true, {}, {}, {}, {}, {}, {}, {},
             )
         }

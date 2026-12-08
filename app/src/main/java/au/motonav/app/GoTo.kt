@@ -107,6 +107,8 @@ data class RoutePlan(
     val busy: Boolean = true,
     val error: String? = null,
     val fromSaved: Boolean = false,
+    /** Longest stretch without fuel (km) per option index, once worked out (online only). */
+    val fuelGapKm: Map<Int, Double> = emptyMap(),
 ) {
     val chosen get() = options.getOrNull(selected)
     val waypoints get() = stops.map { it.point } + dest
@@ -306,6 +308,8 @@ fun RoutePlanCard(
     onSave: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    fuelRangeKm: Int = 250,
+    onFuelRange: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     GoTheme {
@@ -371,6 +375,27 @@ fun RoutePlanCard(
                 )
                 else -> Column(Modifier.heightIn(max = 196.dp).verticalScroll(rememberScrollState()).padding(end = 8.dp)) {
                     plan.options.forEachIndexed { i, r -> RouteOptionRow(ctx, r, i == plan.selected, plan.options.size > 1) { onSelect(i) } }
+                }
+            }
+            plan.fuelGapKm[plan.selected]?.takeIf { !plan.busy }?.let { gap ->
+                val short = gap > fuelRangeKm
+                Row(
+                    Modifier.padding(end = 8.dp, top = 2.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                        .background(if (short) Color(0xFFFFF3E0) else Color.Transparent)
+                        .clickable(onClick = onFuelRange).padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.LocalGasStation, contentDescription = null, modifier = Modifier.size(16.dp),
+                        tint = if (short) Color(0xFFE65100) else Color(0xFF2E7D32))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (short) "%.0f km without fuel: more than your %d km range".format(gap, fuelRangeKm)
+                        else "Fuel at least every %.0f km (range %d km)".format(gap, fuelRangeKm),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = if (short) FontWeight.Bold else FontWeight.Normal,
+                        color = if (short) Color(0xFFE65100) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                    )
                 }
             }
             Row(Modifier.padding(top = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -600,3 +625,31 @@ fun org.maplibre.android.maps.Style.showSearchPins(results: List<SearchResult>) 
 private fun Color.toArgbInt(): Int = android.graphics.Color.argb(
     (alpha * 255).toInt(), (red * 255).toInt(), (green * 255).toInt(), (blue * 255).toInt(),
 )
+
+/** Set the bike's fuel range (km), used to warn about long stretches without fuel. */
+@Composable
+fun FuelRangeDialog(current: Int, onSave: (Int) -> Unit, onCancel: () -> Unit) {
+    var text by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(current.toString()) }
+    GoTheme {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = onCancel,
+            title = { Text("Fuel range") },
+            text = {
+                Column {
+                    Text("How far your bike goes on a tank, with some spare. Routes warn when fuel stops are further apart.",
+                        style = MaterialTheme.typography.bodySmall)
+                    androidx.compose.material3.OutlinedTextField(
+                        value = text,
+                        onValueChange = { v -> text = v.filter { it.isDigit() }.take(4) },
+                        singleLine = true,
+                        suffix = { Text("km") },
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+            },
+            confirmButton = { TextButton(enabled = (text.toIntOrNull() ?: 0) in 30..2000, onClick = { onSave(text.toInt()) }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
+        )
+    }
+}
