@@ -49,6 +49,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,7 +71,13 @@ fun FullScreenPage(
 ) {
     BackHandler(onBack = onClose)
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(Modifier.statusBarsPadding().navigationBarsPadding()) {
+        Column(Modifier.navigationBarsPadding()) {
+            // Dark band behind the phone's status icons (they are white throughout the app).
+            Spacer(
+                Modifier.fillMaxWidth()
+                    .windowInsetsTopHeight(androidx.compose.foundation.layout.WindowInsets.statusBars)
+                    .background(Color(0xFF1E2A30)),
+            )
             Surface(shadowElevation = 2.dp) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),

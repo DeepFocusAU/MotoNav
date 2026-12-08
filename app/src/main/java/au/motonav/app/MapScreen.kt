@@ -94,6 +94,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.layout.add
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -601,6 +606,15 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 }
             },
             modifier = Modifier.fillMaxSize(),
+        )
+        // Status bar scrim: a soft dark fade behind the phone's time, battery and signal so the
+        // white icons read on any map, while the map still runs to the top edge.
+        Box(
+            Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .windowInsetsTopHeight(WindowInsets.statusBars.add(WindowInsets(top = 10.dp)))
+                .background(Brush.verticalGradient(listOf(Color(0x8C000000), Color(0x00000000)))),
         )
 
         // My tracks, bottom left. Hidden while a bottom card is up.
