@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Add
@@ -251,6 +252,8 @@ fun LibraryPage(
                                     var menu by remember { mutableStateOf(false) }
                                     IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = "More for ${item.name}") }
                                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                        if (!isRoutes) DropdownMenuItem(text = { Text("Navigate along it") }, leadingIcon = { Icon(Icons.Rounded.Navigation, null) },
+                                            onClick = { menu = false; onNavigate(item) })
                                         DropdownMenuItem(text = { Text("Rename") }, leadingIcon = { Icon(Icons.Rounded.Edit, null) },
                                             onClick = { menu = false; renaming = item })
                                         DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(Icons.Rounded.Delete, null) },
