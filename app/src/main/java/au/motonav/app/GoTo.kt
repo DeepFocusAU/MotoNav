@@ -336,7 +336,7 @@ fun RoutePlanCard(
                 Icon(Icons.Rounded.Flag, contentDescription = null, tint = Color(0xFFD32F2F), modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("To " + plan.destName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) { Icon(Icons.Rounded.Close, contentDescription = "Close") }
             }
             // Ride style.
@@ -457,13 +457,14 @@ private fun RouteOptionRow(ctx: Context, r: RouteResult, selected: Boolean, show
             Spacer(Modifier.width(8.dp))
             Text(formatKmShort(r.lengthKm * 1000) + if (!selected && dirt != null && !(showTag && r.tag.isNotEmpty())) " · $dirt" else "",
                 style = MaterialTheme.typography.bodyMedium, maxLines = 1, softWrap = false)
-            Spacer(Modifier.weight(1f))
-            if (showTag && r.tag.isNotEmpty()) {
-                val c = if (r.tag == "Most dirt") DIRT_BROWN else GO_BLUE
-                // The tag gives way (ellipsis) before the time or distance do.
-                Text(r.tag, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1, color = c,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false).padding(start = 4.dp).background(c.copy(alpha = 0.12f), RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 2.dp))
+            // The tag takes whatever room is left, at the right, and gives way (ellipsis) before the time or distance do.
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                if (showTag && r.tag.isNotEmpty()) {
+                    val c = if (r.tag == "Most dirt") DIRT_BROWN else GO_BLUE
+                    Text(r.tag, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1, color = c,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(start = 4.dp).background(c.copy(alpha = 0.12f), RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 2.dp))
+                }
             }
         }
         // Only the picked route shows its full detail; the others stay one line so the map keeps its room.

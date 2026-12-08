@@ -1285,7 +1285,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 canSaveWaypoint = pl.isPin || pl.kind != PlaceKind.WAYPOINT,
                 onDirections = { planRoute(pl.name, GpxPoint(pl.lat, pl.lon)) },
                 onRidePath = if (pl.kind == PlaceKind.TRACK || pl.kind == PlaceKind.ROUTE) items.firstOrNull { it.name == pl.name }
-                    ?.data?.tracks?.firstOrNull()?.points?.takeIf { it.size >= 2 }?.let { path ->
+                    ?.data?.tracks?.flatMap { it.points }?.takeIf { it.size >= 2 }?.let { path ->
                         {
                             val item = items.first { it.name == pl.name }
                             planSaved(pl.name, path, RouteProfile.entries.firstOrNull { it.name == item.profile } ?: routeProfile)
@@ -1645,7 +1645,8 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 here = fix?.let { GpxPoint(it.latitude, it.longitude) },
                 onNavigate = { item ->
                     showLibrary = false
-                    item.data.tracks.firstOrNull()?.points?.let { path ->
+                    // Every track in the file, in order (a multi-day ride is often one track per day).
+                    item.data.tracks.flatMap { it.points }.takeIf { it.size >= 2 }?.let { path ->
                         val prof = RouteProfile.entries.firstOrNull { it.name == item.profile } ?: routeProfile
                         planSaved(item.name, path, prof)
                     }

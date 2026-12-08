@@ -147,14 +147,6 @@ object Router {
             val e = engine(ctx)
             val thin = thinPath(path, 25.0)
             val pathKm = path.zipWithNext { a, b -> TrackSimulator.distanceM(a, b) }.sum() / 1000
-            // Through points spread along the path (Valhalla allows up to 50 locations for motorcycles).
-            fun throughRoute(): RouteResult {
-                // About every 8 km: enough to hold the route to the track, few enough not to chase every point.
-                val n = minOf(40, maxOf(2, (pathKm / 8).toInt()))
-                val pts = (0..n).map { i -> thin[(i.toLong() * (thin.size - 1) / n).toInt()] }
-                val trip = JSONObject(e.routeRaw(request(pts, profile, 0, through = true).toString())).getJSONObject("trip")
-                return parse(trip, profile).copy(surface = runCatching { surface(e, trip) }.getOrNull())
-            }
             val main = runCatching {
                 val req = JSONObject()
                     .put("shape", JSONArray().apply { thin.forEach { put(JSONObject().put("lat", it.lat).put("lon", it.lon)) } })
@@ -166,10 +158,11 @@ object Router {
                 val trip = JSONObject(e.traceRouteRaw(req.toString())).getJSONObject("trip")
                 parse(trip, profile).copy(surface = runCatching { surface(e, trip) }.getOrNull())
             }.getOrNull()
-                // Map matching gives up on sparse or hand-drawn tracks and can return only the first stretch;
-                // if it covers much less than the path, route through points along the path instead.
-                ?.takeIf { it.lengthKm >= 0.8 * pathKm }
-                ?: throughRoute()
+                // Matched to the roads only if it really is the same ride: within 15% of the track's length.
+                // Tracks on trails the routing data doesn't allow (or hand-drawn ones) don't match; then
+                // the track itself is ridden as drawn, with off-track alerts but no turn prompts.
+                ?.takeIf { it.lengthKm in (0.85 * pathKm)..(1.15 * pathKm) }
+                ?: asDrawn(path, pathKm, profile)
             val start = path.first()
             if (from == null || TrackSimulator.distanceM(from, start) < 300) return@withContext main.copy(tag = "Saved path")
             val lead = runCatching {
@@ -178,6 +171,16 @@ object Router {
             }.getOrNull() ?: return@withContext main.copy(tag = "Saved path")
             join(lead, main).copy(tag = "Saved path")
         }
+
+    /** A track ridden exactly as drawn: its own points, a start and an arrive prompt, time at a typical ADV pace. */
+    private fun asDrawn(path: List<GpxPoint>, pathKm: Double, profile: RouteProfile): RouteResult {
+        val kmh = when (profile) { RouteProfile.TAR -> 60.0; RouteProfile.GRAVEL -> 45.0; RouteProfile.ADVENTURE -> 35.0 }
+        val ms = listOf(
+            Maneuver("Follow the track", "Follow the track", pathKm, 0, 1),
+            Maneuver("You have arrived at the end of the track", "You have arrived", 0.0, path.lastIndex, 4),
+        )
+        return RouteResult(path, ms, pathKm, pathKm / kmh * 3600, profile)
+    }
 
     /** One route after another (the second starts where the first ends). */
     private fun join(a: RouteResult, b: RouteResult): RouteResult {
@@ -207,7 +210,7 @@ object Router {
                 r === fastest -> "Fastest"
                 r === dirtiest -> "Most dirt"
                 r === shortest -> "Shortest"
-                else -> ""
+                else -> "Other way"
             })
         }
     }
