@@ -139,6 +139,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     val gpx = remember(items) { items.visibleGpx() }
     var showLibrary by remember { mutableStateOf(false) }
     var zoomTarget by remember { mutableStateOf<GpxData?>(null) }
+    var lastZoomToMs by remember { mutableStateOf(0L) }  // when the map last flew to a track or route
     var place by remember { mutableStateOf<PlaceInfo?>(null) }
     var placeRouteStep by remember { mutableStateOf(false) }
     var metersPerPixel by remember { mutableStateOf(0.0) }
@@ -438,6 +439,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             // Stop following the GPS so the camera stays on the trip.
             if (m.locationComponent.isLocationComponentActivated) m.locationComponent.cameraMode = CameraMode.NONE
             m.zoomTo(target)
+            lastZoomToMs = System.currentTimeMillis()
             zoomTarget = null
         }
     }
@@ -462,7 +464,9 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             m.locationComponent.cameraMode = followMode(navMode, headingUp)
         } else if (hasLocation) {
             m.enableLocation(context, s, useGps = true)
-            m.locationComponent.cameraMode = followMode(navMode, headingUp)
+            // Don't snap back to the GPS if we've just flown to a track (e.g. a GPX opened at start-up).
+            val justZoomed = zoomTarget != null || System.currentTimeMillis() - lastZoomToMs < 5000
+            m.locationComponent.cameraMode = if (justZoomed) CameraMode.NONE else followMode(navMode, headingUp)
             if (!navMode && !headingUp) m.animateCamera(CameraUpdateFactory.bearingTo(0.0))
         }
     }
@@ -657,13 +661,20 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             factory = {
                 mapView.apply {
                     getMapAsync { m ->
-                        m.cameraPosition = CameraPosition.Builder().target(START).zoom(10.0).build()
+                        // Open where the map was last left (its tiles are cached), not at a fixed spot.
+                        m.cameraPosition = CameraPosition.Builder()
+                            .target(LatLng(
+                                prefs.getFloat("cam_lat", START.latitude.toFloat()).toDouble(),
+                                prefs.getFloat("cam_lon", START.longitude.toFloat()).toDouble(),
+                            ))
+                            .zoom(prefs.getFloat("cam_zoom", 10f).toDouble())
+                            .build()
                         m.uiSettings.isAttributionEnabled = true
                         m.uiSettings.isLogoEnabled = false
                         m.uiSettings.isCompassEnabled = false  // we draw our own compass, top right
                         // Keep the attribution (i) clear of the navigation bar, beside the scale bar.
                         val d = context.resources.displayMetrics.density
-                        m.uiSettings.setAttributionMargins((20 * d).toInt(), 0, 0, (78 * d).toInt() + (BUTTON_SIZE.value * d).toInt())
+                        m.uiSettings.setAttributionMargins((120 * d).toInt(), 0, 0, (78 * d).toInt() + (BUTTON_SIZE.value * d).toInt())  // right of the scale bar (max ~100 dp)
                         m.addOnMapClickListener { latLng ->
                             if (measuringState.value) {
                                 if (measureA == null) measureA = latLng else if (measureB == null) measureB = latLng
@@ -730,6 +741,10 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                         }
                         m.addOnCameraIdleListener {
                             bearing = m.cameraPosition.bearing
+                            m.cameraPosition.target?.let { t ->
+                                prefs.edit().putFloat("cam_lat", t.latitude.toFloat()).putFloat("cam_lon", t.longitude.toFloat())
+                                    .putFloat("cam_zoom", m.cameraPosition.zoom.toFloat()).apply()
+                            }
                             metersPerPixel = m.projection.getMetersPerPixelAtLatitude(m.cameraPosition.target?.latitude ?: 0.0)
                             if (currentLayer.value.bulkOk && m.cameraPosition.zoom >= 9) {
                                 offline.enqueueView(m.projection.visibleRegion.latLngBounds, currentLayer.value, m.cameraPosition.zoom.toInt())
