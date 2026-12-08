@@ -217,7 +217,7 @@ fun LibraryPage(
                                 IconButton(onClick = { onToggle(item, !item.visible) }) {
                                     Icon(if (item.visible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, contentDescription = if (item.visible) "Shown on map. Tap to hide" else "Hidden. Tap to show on map")
                                 }
-                                Column(Modifier.weight(1f)) {
+                                Column(Modifier.weight(1f).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     if (item.kind == ItemKind.RECORDED || item.kind == ItemKind.TRACK) {
                                         val rec = item.kind == ItemKind.RECORDED
                                         Surface(

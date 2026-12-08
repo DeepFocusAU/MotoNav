@@ -234,6 +234,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         simTrackIndex = 0
         simRunning = false
         place = null
+        showLibrary = false  // back to the map, where the result and the message show
         // One file: zoom to it. Several: zoom to everything that was added.
         zoomTarget = if (uris.size == 1) last else (items.take(added) + already).let { l ->
             GpxData("", l.flatMap { it.data.tracks }, l.flatMap { it.data.waypoints })
@@ -396,6 +397,8 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             if (!headingUp && !navMode) m.animateCamera(CameraUpdateFactory.bearingTo(0.0))
             return@LaunchedEffect
         }
+        // Leave a fly-to-track alone (an opened GPX), or this would cut its animation short.
+        if (!navMode && System.currentTimeMillis() - lastZoomToMs < 5000) return@LaunchedEffect
         val cam = m.cameraPosition
         val mv = isMoving(fix, simMode)
         if (navMode) {
@@ -435,9 +438,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         val t = corridorFor ?: return@LaunchedEffect
         val n = offline.enqueueCorridor(t.points, CORRIDOR_LABEL, layer)
         corridorTiles = n
-        if (n > 0) notify("Saving maps 5 km either side: %,d tiles%s".format(
-                n, if (layer.bulkOk) "" else " (${layer.label} can't be bulk saved, so topo is saved instead)",
-            ))
+        if (n > 0) notify("Saving topo maps for 5 km either side for offline use (%,d tiles)".format(n))
     }
 
     // Live GPS for the dashboard (the map dot has its own engine).
@@ -1212,6 +1213,8 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
 
         if (confirmEnd) AlertDialog(
             onDismissRequest = { confirmEnd = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+            modifier = Modifier.padding(horizontal = 24.dp),
             title = { Text("End navigation?") },
             text = { Text("Turn-by-turn stops and the route closes.") },
             confirmButton = {
