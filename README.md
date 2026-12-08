@@ -30,6 +30,13 @@ Android Studio (Ladybug or newer) or `./gradlew assembleDebug` with JDK 17 and t
 - © OpenStreetMap contributors
 - © OpenTopoMap (CC-BY-SA)
 
+### MotoNav Topo (vector map)
+
+- Map data © OpenStreetMap contributors (ODbL), OpenMapTiles schema, tiles from [OpenFreeMap](https://openfreemap.org)
+- Hillshade and contours from [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) on AWS Open Data (Mapzen; SRTM, Geoscience Australia and others)
+- Fonts: Noto Sans (SIL Open Font License), glyphs from protomaps/basemaps-assets
+- Style and icons: this repo (`tools/vector-topo/`)
+
 ## Licence
 
 To be decided (GPLv3 or Apache 2.0).

@@ -22,8 +22,10 @@ object TileStore {
 
     fun init(ctx: Context) {
         root = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "tiles")
+        VectorTopo.init(ctx, root)
         HttpRequestUtil.setOkHttpClient(
             OkHttpClient.Builder()
+                .addInterceptor(VectorTopo.interceptor)
                 .addInterceptor(interceptor)
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(30, TimeUnit.SECONDS)
