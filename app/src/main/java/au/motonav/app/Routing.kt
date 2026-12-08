@@ -149,7 +149,8 @@ object Router {
             val pathKm = path.zipWithNext { a, b -> TrackSimulator.distanceM(a, b) }.sum() / 1000
             // Through points spread along the path (Valhalla allows up to 50 locations for motorcycles).
             fun throughRoute(): RouteResult {
-                val n = minOf(40, maxOf(2, (pathKm / 3).toInt()))
+                // About every 8 km: enough to hold the route to the track, few enough not to chase every point.
+                val n = minOf(40, maxOf(2, (pathKm / 8).toInt()))
                 val pts = (0..n).map { i -> thin[(i.toLong() * (thin.size - 1) / n).toInt()] }
                 val trip = JSONObject(e.routeRaw(request(pts, profile, 0, through = true).toString())).getJSONObject("trip")
                 return parse(trip, profile).copy(surface = runCatching { surface(e, trip) }.getOrNull())
@@ -246,7 +247,7 @@ object Router {
                 val m = ms.getJSONObject(i)
                 val names = m.optJSONArray("street_names") ?: continue
                 if (names.length() == 0) continue
-                val n = names.getString(0)
+                val n = cleanNames(names.getString(0))
                 byName[n] = (byName[n] ?: 0.0) + m.optDouble("length", 0.0)
             }
         }
@@ -309,8 +310,8 @@ object Router {
             for (i in 0 until ms.length()) {
                 val m = ms.getJSONObject(i)
                 maneuvers += Maneuver(
-                    instruction = m.optString("instruction"),
-                    verbal = m.optString("verbal_pre_transition_instruction", m.optString("instruction")),
+                    instruction = cleanNames(m.optString("instruction")),
+                    verbal = cleanNames(m.optString("verbal_pre_transition_instruction", m.optString("instruction"))),
                     lengthKm = m.optDouble("length", 0.0),
                     beginIndex = offset + m.optInt("begin_shape_index", 0),
                     type = m.optInt("type", 0),
@@ -320,6 +321,9 @@ object Router {
         val summary = trip.getJSONObject("summary")
         return RouteResult(points, maneuvers, summary.optDouble("length"), summary.optDouble("time"), profile)
     }
+
+    /** Road names in the OSM data sometimes carry route refs ("Hill End Road/3/4"): drop them. */
+    fun cleanNames(s: String): String = s.replace(Regex("""(?:/[0-9A-Z]{1,4})+(?=[\s,.;]|$)"""), "")
 
     /** Valhalla shapes are Google polylines with 6 decimal places. */
     fun decodePolyline6(s: String): List<GpxPoint> {
