@@ -94,7 +94,9 @@ fun MapLibreMap.zoomTo(gpx: GpxData) {
     }
     val b = LatLngBounds.Builder()
     pts.forEach { b.include(LatLng(it.lat, it.lon)) }
-    animateCamera(CameraUpdateFactory.newLatLngBounds(b.build(), 120))
+    // Keep the track clear of the buttons: right-hand column, bottom row and compass.
+    val d = android.content.res.Resources.getSystem().displayMetrics.density
+    animateCamera(CameraUpdateFactory.newLatLngBounds(b.build(), (24 * d).toInt(), (120 * d).toInt(), (76 * d).toInt(), (96 * d).toInt()))
 }
 
 /** Draws the ride being recorded as a red line. */
