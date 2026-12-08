@@ -19,11 +19,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -72,7 +74,7 @@ fun FullScreenPage(
                     Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onClick = onClose) { Icon(Icons.Filled.ArrowBack, contentDescription = "Back") }
+                    IconButton(onClick = onClose) { Icon(Icons.Rounded.ArrowBack, contentDescription = "Back") }
                     Text(
                         title,
                         style = MaterialTheme.typography.titleLarge,
@@ -133,7 +135,7 @@ fun LibraryPage(
         actions = {
             if (items.isNotEmpty()) TextButton(onClick = { clearingAll = true }) { Text("Clear all") }
             // Icon only, so the title fits on one line at 320 dp.
-            IconButton(onClick = onImport) { Icon(Icons.Filled.Add, contentDescription = "Import GPX") }
+            IconButton(onClick = onImport) { Icon(Icons.Rounded.Add, contentDescription = "Import GPX") }
         },
     ) {
         Column {
@@ -193,7 +195,7 @@ fun LibraryPage(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 IconButton(onClick = { onToggle(item, !item.visible) }) {
-                                    EyeGlyph(item.visible, MaterialTheme.colorScheme.onSurface)
+                                    Icon(if (item.visible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, contentDescription = if (item.visible) "Shown on map. Tap to hide" else "Hidden. Tap to show on map")
                                 }
                                 Column(Modifier.weight(1f)) {
                                     if (item.kind == ItemKind.RECORDED || item.kind == ItemKind.TRACK) {
@@ -224,8 +226,8 @@ fun LibraryPage(
                                 }
                                 if (isRoutes) TextButton(onClick = { onNavigate(item) }) { Text("Go") }
                                 else TextButton(onClick = { onFollow(item) }) { Text("Follow") }
-                                IconButton(onClick = { renaming = item }) { Icon(Icons.Filled.Edit, contentDescription = "Rename") }
-                                IconButton(onClick = { deleting = item }) { Icon(Icons.Filled.Delete, contentDescription = "Delete") }
+                                IconButton(onClick = { renaming = item }) { Icon(Icons.Rounded.Edit, contentDescription = "Rename") }
+                                IconButton(onClick = { deleting = item }) { Icon(Icons.Rounded.Delete, contentDescription = "Delete") }
                             }
                             HorizontalDivider()
                         }
@@ -249,7 +251,7 @@ fun LibraryPage(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 IconButton(onClick = { onWptToggle(ref, !ref.visible) }) {
-                                    EyeGlyph(ref.visible, MaterialTheme.colorScheme.onSurface)
+                                    Icon(if (ref.visible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, contentDescription = if (ref.visible) "Shown on map. Tap to hide" else "Hidden. Tap to show on map")
                                 }
                                 Column(Modifier.weight(1f)) {
                                     Text(ref.wpt.name.ifBlank { "Waypoint" }, style = MaterialTheme.typography.bodyLarge,
@@ -263,8 +265,8 @@ fun LibraryPage(
                                     )
                                 }
                                 if (ref.editable) {
-                                    IconButton(onClick = { renamingWpt = ref }) { Icon(Icons.Filled.Edit, contentDescription = "Rename") }
-                                    IconButton(onClick = { deletingWpt = ref }) { Icon(Icons.Filled.Delete, contentDescription = "Delete") }
+                                    IconButton(onClick = { renamingWpt = ref }) { Icon(Icons.Rounded.Edit, contentDescription = "Rename") }
+                                    IconButton(onClick = { deletingWpt = ref }) { Icon(Icons.Rounded.Delete, contentDescription = "Delete") }
                                 }
                             }
                             HorizontalDivider()
@@ -416,7 +418,7 @@ fun SettingsPage(
                     Text("Download maps", style = MaterialTheme.typography.bodyLarge)
                     Text("Pick an area on the map and save it at full detail for no-signal riding.", style = MaterialTheme.typography.bodySmall)
                 }
-                Icon(Icons.Filled.Add, contentDescription = null)
+                Icon(Icons.Rounded.Add, contentDescription = null)
             }
             Row(
                 Modifier.fillMaxWidth().clickable(onClick = onOffline).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -440,7 +442,7 @@ fun SettingsPage(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Import GPX from phone", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                Icon(Icons.Filled.Add, contentDescription = null)
+                Icon(Icons.Rounded.Add, contentDescription = null)
             }
 
             Section("About")
@@ -514,7 +516,7 @@ fun SearchPage(
                         Modifier.fillMaxWidth().clickable { onPick(r) }.padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Filled.Place, contentDescription = null,
+                        Icon(Icons.Rounded.Place, contentDescription = null,
                             tint = if (r.source == "Mine") Color(0xFFF9A825) else MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
