@@ -440,7 +440,7 @@ fun RoutePlanCard(
 private fun RouteOptionRow(ctx: Context, r: RouteResult, selected: Boolean, showTag: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
     val s = r.surface
-    val dirt = s?.let { if (it.unsealedKm >= 0.5) "%.0f km dirt".format(it.unsealedKm) else "sealed" }
+    val dirt = s?.let { if (it.unsealedKm >= 0.5) "%.0f km dirt".format(it.unsealedKm) else "all sealed" }
     Column(
         Modifier
             .padding(vertical = 3.dp)
@@ -466,7 +466,7 @@ private fun RouteOptionRow(ctx: Context, r: RouteResult, selected: Boolean, show
         // Only the picked route shows its full detail; the others stay one line so the map keeps its room.
         if (selected) {
             Text(
-                listOfNotNull("Arrive " + arrivalTime(ctx, r.timeSec), dirt?.let { if (it == "sealed") "all sealed" else it }).joinToString(" · "),
+                listOfNotNull("Arrive " + arrivalTime(ctx, r.timeSec), dirt).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             if (s != null && s.totalKm > 0) SurfaceBar(s, Modifier.padding(top = 4.dp))

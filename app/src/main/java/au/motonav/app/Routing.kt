@@ -50,7 +50,7 @@ data class RouteResult(
     /** Main roads used, e.g. "via Bells Line of Road", from the longest stretches. */
     val via: String = "",
 ) {
-    val track: GpxTrack get() = GpxTrack("Route (${profile.label})", points)
+    val track: GpxTrack get() = GpxTrack(if (tag == "Saved path") "Saved path (${profile.label})" else "Route (${profile.label})", points)
 }
 
 /** How much of a route is sealed, unsealed (gravel, dirt) and 4WD track, plus the dirt stretches to draw on the map. */
@@ -146,22 +146,29 @@ object Router {
             require(path.size >= 2) { "That track has no path" }
             val e = engine(ctx)
             val thin = thinPath(path, 25.0)
+            val pathKm = path.zipWithNext { a, b -> TrackSimulator.distanceM(a, b) }.sum() / 1000
+            // Through points spread along the path (Valhalla allows up to 50 locations for motorcycles).
+            fun throughRoute(): RouteResult {
+                val n = minOf(40, maxOf(2, (pathKm / 3).toInt()))
+                val pts = (0..n).map { i -> thin[(i.toLong() * (thin.size - 1) / n).toInt()] }
+                val trip = JSONObject(e.routeRaw(request(pts, profile, 0, through = true).toString())).getJSONObject("trip")
+                return parse(trip, profile).copy(surface = runCatching { surface(e, trip) }.getOrNull())
+            }
             val main = runCatching {
                 val req = JSONObject()
                     .put("shape", JSONArray().apply { thin.forEach { put(JSONObject().put("lat", it.lat).put("lon", it.lon)) } })
                     .put("shape_match", "map_snap")
+                    .put("trace_options", JSONObject().put("breakage_distance", 5000).put("search_radius", 60))
                     .put("costing", "motorcycle")
                     .put("units", "kilometers")
                     .put("language", "en-AU")
                 val trip = JSONObject(e.traceRouteRaw(req.toString())).getJSONObject("trip")
                 parse(trip, profile).copy(surface = runCatching { surface(e, trip) }.getOrNull())
-            }.getOrElse {
-                // Through points about every 1/18th of the way.
-                val n = 18
-                val pts = (0..n).map { i -> thin[(i * (thin.size - 1)) / n] }
-                val trip = JSONObject(e.routeRaw(request(pts, profile, 0, through = true).toString())).getJSONObject("trip")
-                parse(trip, profile).copy(surface = runCatching { surface(e, trip) }.getOrNull())
-            }
+            }.getOrNull()
+                // Map matching gives up on sparse or hand-drawn tracks and can return only the first stretch;
+                // if it covers much less than the path, route through points along the path instead.
+                ?.takeIf { it.lengthKm >= 0.8 * pathKm }
+                ?: throughRoute()
             val start = path.first()
             if (from == null || TrackSimulator.distanceM(from, start) < 300) return@withContext main.copy(tag = "Saved path")
             val lead = runCatching {
