@@ -199,7 +199,8 @@ object Router {
             val a = out.last(); val b = path[i]
             if (TrackSimulator.distanceM(a, b) > 1500) {
                 runCatching {
-                    val trip = JSONObject(e.routeRaw(request(listOf(a, b), profile, 0).toString())).getJSONObject("trip")
+                    // The same join whatever the ride style: Gravel costing, the plain road between the two.
+                    val trip = JSONObject(e.routeRaw(request(listOf(a, b), RouteProfile.GRAVEL, 0).toString())).getJSONObject("trip")
                     out += parse(trip, profile).points.drop(1).dropLast(1)
                 }
             }

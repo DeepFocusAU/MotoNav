@@ -866,7 +866,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     nm?.let { TurnArrow(it.second.type, Color.White, size = 36.dp); Spacer(Modifier.width(8.dp)) }
                     Column(Modifier.weight(1f)) {
                         Text(
-                            if (arrived) "Arrived" else nm?.let { formatDistance(it.third) } ?: "%.1f km".format(r.lengthKm),
+                            if (arrived) "Arrived" else nm?.let { if (it.second.verbal.isBlank()) formatDistance(progress?.remainingM ?: it.third) else formatDistance(it.third) } ?: "%.1f km".format(r.lengthKm),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             lineHeight = 24.sp,

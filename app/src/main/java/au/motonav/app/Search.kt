@@ -241,7 +241,8 @@ object PlaceSearch {
         var body: String? = null
         var last: Throwable? = null
         for (endpoint in OVERPASS) {
-            try { body = post(URL(endpoint), "data=" + URLEncoder.encode(ql, "UTF-8")); break } catch (t: Throwable) { last = t }
+            // A long route makes a heavy query: give it longer.
+            try { body = post(URL(endpoint), "data=" + URLEncoder.encode(ql, "UTF-8"), readMs = 30000); break } catch (t: Throwable) { last = t }
         }
         val found = parseOverpass(body ?: throw (last ?: IllegalStateException("Along-route search failed")), cat, route.first(), limit = 300)
         // Where along the route (nearest thinned vertex), measured from the rider if given.
@@ -318,9 +319,9 @@ object PlaceSearch {
         } finally { conn.disconnect() }
     }
 
-    private fun post(url: URL, form: String): String {
+    private fun post(url: URL, form: String, readMs: Int = 15000): String {
         val conn = (url.openConnection() as HttpURLConnection).apply {
-            connectTimeout = 6000; readTimeout = 15000
+            connectTimeout = 6000; readTimeout = readMs
             requestMethod = "POST"; doOutput = true
             setRequestProperty("User-Agent", UA)
             setRequestProperty("Content-Type", "application/x-www-form-urlencoded")

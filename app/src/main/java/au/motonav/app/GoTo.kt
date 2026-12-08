@@ -451,21 +451,18 @@ private fun RouteOptionRow(ctx: Context, r: RouteResult, selected: Boolean, show
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = if (selected) 7.dp else 6.dp),
     ) {
+        // Tag on its own small line, so it never fights the time and distance for room.
+        if (showTag && r.tag.isNotEmpty()) {
+            val c = if (r.tag == "Most dirt") DIRT_BROWN else GO_BLUE
+            Text(r.tag.uppercase(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = c,
+                letterSpacing = 0.6.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(formatTripTime(r.timeSec), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                 color = if (selected) GO_BLUE else MaterialTheme.colorScheme.onSurface, maxLines = 1)
             Spacer(Modifier.width(8.dp))
-            Text(formatKmShort(r.lengthKm * 1000) + if (!selected && dirt != null && !(showTag && r.tag.isNotEmpty())) " · $dirt" else "",
-                style = MaterialTheme.typography.bodyMedium, maxLines = 1, softWrap = false)
-            // The tag takes whatever room is left, at the right, and gives way (ellipsis) before the time or distance do.
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                if (showTag && r.tag.isNotEmpty()) {
-                    val c = if (r.tag == "Most dirt") DIRT_BROWN else GO_BLUE
-                    Text(r.tag, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1, color = c,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 4.dp).background(c.copy(alpha = 0.12f), RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 2.dp))
-                }
-            }
+            Text(formatKmShort(r.lengthKm * 1000) + if (!selected && dirt != null) " · $dirt" else "",
+                style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         }
         // Only the picked route shows its full detail; the others stay one line so the map keeps its room.
         if (selected) {
