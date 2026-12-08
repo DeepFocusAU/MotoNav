@@ -129,6 +129,8 @@ fun LibraryPage(
     onClearAll: () -> Unit,
     onNavigate: (LibraryItem) -> Unit,
     onFollow: (LibraryItem) -> Unit,
+    followingId: String? = null,
+    onStopFollow: () -> Unit = {},
     onWptToggle: (WaypointRef, Boolean) -> Unit,
     onWptZoom: (GpxWaypoint) -> Unit,
     onWptRename: (WaypointRef, String) -> Unit,
@@ -246,6 +248,7 @@ fun LibraryPage(
                                     )
                                 }
                                 if (isRoutes) TextButton(onClick = { onNavigate(item) }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Go") }
+                                else if (item.id == followingId) TextButton(onClick = onStopFollow, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Stop") }
                                 else TextButton(onClick = { onFollow(item) }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Follow") }
                                 // Rename and delete live in a menu, so names and stats get the width.
                                 Box {

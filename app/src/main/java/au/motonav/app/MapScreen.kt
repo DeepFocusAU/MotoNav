@@ -1466,6 +1466,8 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                         startRoute(LatLng(end.lat, end.lon), prof, fromSaved = true)
                     }
                 },
+                followingId = if (followTrack && activeRoute == null) items.firstOrNull { it.visible && it.data.tracks.firstOrNull()?.points == activeTrack?.points }?.id else null,
+                onStopFollow = { followTrack = false; notify("Stopped following") },
                 onFollow = { item ->
                     showLibrary = false
                     if (!item.visible) items = library.setVisible(items, item.id, true)
