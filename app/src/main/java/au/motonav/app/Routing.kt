@@ -9,11 +9,24 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/** ADV routing profiles, mapped onto Valhalla's motorcycle costing. */
-enum class RouteProfile(val label: String, val useHighways: Double, val useTrails: Double, val useTolls: Double) {
-    TAR("Tar", 0.5, 0.0, 0.5),
-    GRAVEL("Gravel", 0.1, 0.5, 0.2),
-    ADVENTURE("Adventure", 0.0, 1.0, 0.0),
+/**
+ * ADV routing profiles, mapped onto Valhalla's motorcycle costing.
+ * - use_trails: under 0.5 penalises unsealed surfaces; 0.5 is neutral; above, a slight preference.
+ * - use_tracks: Valhalla's default (0) makes 4WD tracks cost 4x plus 5 minutes each, so Gravel and
+ *   Adventure must raise it or they never leave the graded roads (Adventure used to match Gravel).
+ * - use_distance: Adventure leans toward the more direct line, which in the bush is usually the dirt.
+ */
+enum class RouteProfile(
+    val label: String,
+    val useHighways: Double,
+    val useTrails: Double,
+    val useTolls: Double,
+    val useTracks: Double,
+    val useDistance: Double,
+) {
+    TAR("Tar", 0.5, 0.0, 0.5, 0.0, 0.0),
+    GRAVEL("Gravel", 0.1, 0.5, 0.2, 0.5, 0.0),
+    ADVENTURE("Adventure", 0.0, 1.0, 0.0, 1.0, 0.3),
 }
 
 data class Maneuver(
@@ -119,6 +132,60 @@ object Router {
             tagged(routes)
         }
 
+    /**
+     * Ride a saved route or track as drawn: route from [from] to its start (if you're not there), then
+     * follow its own path, matched to the roads (Valhalla trace_route) so it still gets turn-by-turn.
+     * Falls back to routing through points sampled along it if matching fails.
+     */
+    suspend fun followPath(ctx: Context, from: GpxPoint?, path: List<GpxPoint>, profile: RouteProfile): RouteResult =
+        withContext(Dispatchers.Default) {
+            if (!available(ctx)) error("No routing data on this phone yet")
+            require(path.size >= 2) { "That track has no path" }
+            val e = engine(ctx)
+            val thin = thinPath(path, 25.0)
+            val main = runCatching {
+                val req = JSONObject()
+                    .put("shape", JSONArray().apply { thin.forEach { put(JSONObject().put("lat", it.lat).put("lon", it.lon)) } })
+                    .put("shape_match", "map_snap")
+                    .put("costing", "motorcycle")
+                    .put("units", "kilometers")
+                    .put("language", "en-AU")
+                val trip = JSONObject(e.traceRouteRaw(req.toString())).getJSONObject("trip")
+                parse(trip, profile).copy(surface = runCatching { surface(e, trip) }.getOrNull())
+            }.getOrElse {
+                // Through points about every 1/18th of the way.
+                val n = 18
+                val pts = (0..n).map { i -> thin[(i * (thin.size - 1)) / n] }
+                val trip = JSONObject(e.routeRaw(request(pts, profile, 0, through = true).toString())).getJSONObject("trip")
+                parse(trip, profile).copy(surface = runCatching { surface(e, trip) }.getOrNull())
+            }
+            val start = path.first()
+            if (from == null || TrackSimulator.distanceM(from, start) < 300) return@withContext main.copy(tag = "Saved path")
+            val lead = runCatching {
+                val trip = JSONObject(e.routeRaw(request(listOf(from, start), profile, 0).toString())).getJSONObject("trip")
+                parse(trip, profile).copy(surface = runCatching { surface(e, trip) }.getOrNull())
+            }.getOrNull() ?: return@withContext main.copy(tag = "Saved path")
+            join(lead, main).copy(tag = "Saved path")
+        }
+
+    /** One route after another (the second starts where the first ends). */
+    private fun join(a: RouteResult, b: RouteResult): RouteResult {
+        val off = a.points.size
+        val ms = a.maneuvers.filter { it.type !in setOf(4, 5, 6) } + b.maneuvers.map { it.copy(beginIndex = it.beginIndex + off) }
+        val sa = a.surface; val sb = b.surface
+        val surf = if (sa != null && sb != null) RouteSurface(sa.sealedKm + sb.sealedKm, sa.unsealedKm + sb.unsealedKm,
+            sa.trackKm + sb.trackKm, sa.dirtLines + sb.dirtLines) else null
+        return RouteResult(a.points + b.points, ms, a.lengthKm + b.lengthKm, a.timeSec + b.timeSec, b.profile, surf, via = b.via)
+    }
+
+    /** Drop points closer than [minM] metres to the last kept one (GPS tracks are dense). */
+    private fun thinPath(path: List<GpxPoint>, minM: Double): List<GpxPoint> {
+        val out = mutableListOf(path.first())
+        for (p in path.drop(1)) if (TrackSimulator.distanceM(out.last(), p) >= minM) out += p
+        if (out.last() != path.last()) out += path.last()
+        return if (out.size > 4000) out.filterIndexed { i, _ -> i % (out.size / 4000 + 1) == 0 } + path.last() else out
+    }
+
     private fun tagged(routes: List<RouteResult>): List<RouteResult> {
         if (routes.size < 2) return routes.map { it.copy(tag = "Best") }
         val fastest = routes.minByOrNull { it.timeSec }
@@ -134,11 +201,12 @@ object Router {
         }
     }
 
-    private fun request(stops: List<GpxPoint>, profile: RouteProfile, alternates: Int) = JSONObject()
+    private fun request(stops: List<GpxPoint>, profile: RouteProfile, alternates: Int, through: Boolean = false) = JSONObject()
         .put("locations", JSONArray().apply {
             stops.forEachIndexed { i, p ->
+                // Stops you add are breaks (you arrive there); points sampled off a saved path just steer the route.
                 put(JSONObject().put("lat", p.lat).put("lon", p.lon)
-                    .put("type", if (i == 0 || i == stops.lastIndex) "break" else "through"))
+                    .put("type", if (i == 0 || i == stops.lastIndex || !through) "break" else "through"))
             }
         })
         .put("costing", "motorcycle")
@@ -149,7 +217,9 @@ object Router {
                 JSONObject()
                     .put("use_highways", profile.useHighways)
                     .put("use_trails", profile.useTrails)
-                    .put("use_tolls", profile.useTolls),
+                    .put("use_tolls", profile.useTolls)
+                    .put("use_tracks", profile.useTracks)
+                    .put("use_distance", profile.useDistance),
             ),
         )
         .put("units", "kilometers")

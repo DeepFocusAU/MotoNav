@@ -369,6 +369,33 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         }
     }
 
+    // Ride a saved route or track: its own path first (option 1), plus fresh routes to its end as alternatives.
+    fun planSaved(name: String, path: List<GpxPoint>, profile: RouteProfile) {
+        if (path.size < 2) return
+        place = null
+        searchPins = emptyList()
+        val from = fix?.let { GpxPoint(it.latitude, it.longitude) }
+            ?: map?.cameraPosition?.target?.let { GpxPoint(it.latitude, it.longitude) }
+        val start = RoutePlan(name, path.last(), busy = true, fromSaved = true, savedPath = path)
+        plan = start
+        if (!Router.available(context)) {
+            plan = start.copy(busy = false, error = "No offline routing data on this phone yet. Add it under Settings to get directions.")
+            return
+        }
+        routeProfile = profile
+        val token = ++planToken[0]
+        scope.launch {
+            val saved = runCatching { Router.followPath(context, from, path, profile) }
+            val others = if (from != null) runCatching { Router.options(context, listOf(from, path.last()), profile) }.getOrDefault(emptyList()) else emptyList()
+            if (plan == null || token != planToken[0]) return@launch
+            val opts = listOfNotNull(saved.getOrNull()) + others.map { if (it.tag == "Best") it.copy(tag = "Fresh route") else it }
+            plan = start.copy(
+                options = opts, busy = false,
+                error = if (opts.isEmpty()) (saved.exceptionOrNull()?.let { Router.friendlyError(it) } ?: "Couldn't find a route.") else null,
+            )
+        }
+    }
+
     fun goWithPlan() {
         val p = plan ?: return
         val r = p.chosen ?: return
@@ -1245,7 +1272,10 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 plan = pln,
                 profile = routeProfile,
                 routingAvailable = Router.available(context),
-                onProfile = { p -> planRoute(pln.destName, pln.dest, pln.stops, p, pln.fromSaved) },
+                onProfile = { p ->
+                    val sp = pln.savedPath
+                    if (sp != null && pln.stops.isEmpty()) planSaved(pln.destName, sp, p) else planRoute(pln.destName, pln.dest, pln.stops, p, pln.fromSaved)
+                },
                 onSelect = { i -> plan = pln.copy(selected = i) },
                 onGo = { goWithPlan() },
                 onAddStop = { addingStop = true; showSearch = true },
@@ -1540,9 +1570,9 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 here = fix?.let { GpxPoint(it.latitude, it.longitude) },
                 onNavigate = { item ->
                     showLibrary = false
-                    item.data.tracks.firstOrNull()?.points?.lastOrNull()?.let { end ->
+                    item.data.tracks.firstOrNull()?.points?.let { path ->
                         val prof = RouteProfile.entries.firstOrNull { it.name == item.profile } ?: routeProfile
-                        planRoute(item.name, GpxPoint(end.lat, end.lon), profile = prof, fromSaved = true)
+                        planSaved(item.name, path, prof)
                     }
                 },
                 onFollow = { item ->

@@ -109,6 +109,8 @@ data class RoutePlan(
     val fromSaved: Boolean = false,
     /** Longest stretch without fuel (km) per option index, once worked out (online only). */
     val fuelGapKm: Map<Int, Double> = emptyMap(),
+    /** Set when riding a saved route or track: its own path, kept so a ride-style change keeps it. */
+    val savedPath: List<GpxPoint>? = null,
 ) {
     val chosen get() = options.getOrNull(selected)
     val waypoints get() = stops.map { it.point } + dest
