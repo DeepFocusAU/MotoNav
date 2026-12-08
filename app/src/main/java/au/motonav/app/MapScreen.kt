@@ -144,6 +144,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     var metersPerPixel by remember { mutableStateOf(0.0) }
     // Short messages, shown at the top of the map (a toast would sit behind the dash strip).
     var notice by remember { mutableStateOf<String?>(null) }
+    var confirmEnd by remember { mutableStateOf(false) }
     fun notify(m: String) { notice = m }
     var lastGestureMs by remember { mutableStateOf(0L) }
     // Save-a-waypoint popup (long-press your location, or Save on a dropped pin).
@@ -502,15 +503,15 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     }
 
     // Background topo download: a corridor along the visible tracks and the active route.
-    LaunchedEffect(gpx, layer) {
-        if (!layer.bulkOk) return@LaunchedEffect
-        gpx?.tracks?.forEach { offline.enqueueTrack(it.points, it.name, layer) }
-    }
-    // The route (or the track being ridden in SIM): every topo tile within 5 km, at full resolution.
-    LaunchedEffect(activeRoute, if (simMode) activeTrack else null, layer) {
-        val t = activeRoute?.track ?: (if (simMode) activeTrack else null) ?: return@LaunchedEffect
+    // The route, or the track being followed or ridden in SIM: every topo tile within 5 km, at full
+    // resolution. Only one at a time: switching route or track drops what the last one still had
+    // waiting (tiles already saved stay saved). Imported tracks on their own download nothing.
+    val corridorFor = activeRoute?.track ?: (if (simMode || followTrack) activeTrack else null)
+    LaunchedEffect(corridorFor, layer) {
+        offline.cancel(CORRIDOR_LABEL)
         corridorTiles = 0
-        val n = offline.enqueueCorridor(t.points, if (activeRoute != null) "5 km around route" else "5 km around ${t.name}", layer)
+        val t = corridorFor ?: return@LaunchedEffect
+        val n = offline.enqueueCorridor(t.points, CORRIDOR_LABEL, layer)
         corridorTiles = n
         if (n > 0) notify("Saving maps 5 km either side: %,d tiles%s".format(
                 n, if (layer.bulkOk) "" else " (${layer.label} can't be bulk saved, so topo is saved instead)",
@@ -730,7 +731,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                             bearing = m.cameraPosition.bearing
                             metersPerPixel = m.projection.getMetersPerPixelAtLatitude(m.cameraPosition.target?.latitude ?: 0.0)
                             if (currentLayer.value.bulkOk && m.cameraPosition.zoom >= 9) {
-                                offline.enqueueView(m.projection.visibleRegion.latLngBounds, currentLayer.value)
+                                offline.enqueueView(m.projection.visibleRegion.latLngBounds, currentLayer.value, m.cameraPosition.zoom.toInt())
                             }
                         }
                         map = m
@@ -859,16 +860,21 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                             val remainingSec = if (r.lengthKm > 0) r.timeSec * (p.remainingM / 1000) / r.lengthKm else 0.0
                             val arrive = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
                                 .format(java.util.Date(System.currentTimeMillis() + (remainingSec * 1000).toLong()))
-                            Text(
-                                "%.0f km · %s · %s".format(p.remainingM / 1000, formatDuration(remainingSec).replace(" min", "m").replace(" h ", "h "), arrive),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White.copy(alpha = 0.9f),
-                                maxLines = 1,
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "%.0f km · %s".format(p.remainingM / 1000, formatDuration(remainingSec).replace(" min", "m").replace(" h ", "h ")),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.9f),
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(arrive, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
                         }
                     }
                     androidx.compose.material3.IconButton(
-                        onClick = { activeRoute = null; tripStops = emptyList(); tripDest = null; simRunning = false; navMode = false; simMode = false; fix = null; followTrack = false },
+                        onClick = { confirmEnd = true },
                         modifier = Modifier.size(36.dp),
                     ) { Icon(Icons.Rounded.Close, contentDescription = "End route", tint = Color.White) }
                 }
@@ -891,7 +897,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             ) {
                 val off = prog.offTrackM > OFF_TRACK_M
                 Text(
-                    if (off) "OFF TRACK %.0f m".format(prog.offTrackM) else "%.1f km to go".format(prog.remainingM / 1000),
+                    if (off) "Off track · " + formatDistance(prog.offTrackM) else "%.1f km to go".format(prog.remainingM / 1000),
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
@@ -1063,7 +1069,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                                         Text(a.name, fontWeight = FontWeight.Bold, maxLines = 1)
                                         Text(
                                             a.layer.label + " · " + if (a.doneTiles >= a.tiles) "ready offline"
-                                            else "%d%%".format((100L * a.doneTiles / maxOf(1, a.tiles)).toInt()),
+                                            else "%d%% downloaded (%,d of %,d tiles)".format((100L * a.doneTiles / maxOf(1, a.tiles)).toInt(), a.doneTiles, a.tiles),
                                             style = MaterialTheme.typography.bodySmall,
                                         )
                                     }
@@ -1087,7 +1093,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         LaunchedEffect(simRunning, simBarVisible) {
             if (simRunning && simBarVisible) { delay(4000); simBarVisible = false }
         }
-        if (simMode && simulator != null && place == null && !(activeRoute != null && !navMode)) {
+        if (simMode && simulator != null && place == null && !measuring && !pickingArea && !(activeRoute != null && !navMode)) {
             val sim = simulator
             fun restart() {
                 simRunning = false
@@ -1301,6 +1307,19 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             )
         }
 
+        if (confirmEnd) AlertDialog(
+            onDismissRequest = { confirmEnd = false },
+            title = { Text("End navigation?") },
+            text = { Text("Turn-by-turn stops and the route closes.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmEnd = false
+                    activeRoute = null; tripStops = emptyList(); tripDest = null; simRunning = false; navMode = false; simMode = false; fix = null; followTrack = false
+                }) { Text("End") }
+            },
+            dismissButton = { TextButton(onClick = { confirmEnd = false }) { Text("Keep going") } },
+        )
+
         notice?.let { msg ->
             LaunchedEffect(msg) { delay(4500); if (notice == msg) notice = null }
             Surface(
@@ -1308,7 +1327,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .statusBarsPadding()
-                    .padding(start = 8.dp, end = 12.dp + BUTTON_SIZE + 8.dp, top = if (activeRoute != null && navMode) 112.dp else 8.dp)
+                    .padding(start = 8.dp, end = 12.dp + BUTTON_SIZE + 8.dp, top = when { activeRoute != null && navMode -> 112.dp; progress != null -> 56.dp; else -> 8.dp })
                     .fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
                 color = Color(0xEE212121),
@@ -1434,7 +1453,13 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                             enabled = bounds != null && chosen != null && !tooBig && n > 0,
                             onClick = {
                                 val c = bounds!!.center
-                                val name = "Area near %.2f, %.2f (%s)".format(c.latitude, c.longitude, chosen!!.label.substringBefore(" ("))
+                                // Name it after the nearest named waypoint (within 40 km), else the date.
+                                val centre = GpxPoint(c.latitude, c.longitude)
+                                val near = items.flatMap { it.data.waypoints }.filter { it.name.isNotBlank() }
+                                    .minByOrNull { TrackSimulator.distanceM(it.point, centre) }
+                                    ?.takeIf { TrackSimulator.distanceM(it.point, centre) < 40_000 }
+                                val day = java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(java.util.Date())
+                                val name = (near?.let { "Around ${it.name}" } ?: "Map area, $day") + " · " + chosen!!.label.substringBefore(" (")
                                 offline.downloadArea(bounds, chosen, name)
                                 pickingArea = false
                                 notify("Downloading. Tap the ⬇ badge for progress.")
@@ -1692,6 +1717,7 @@ private const val OFF_TRACK_M = 100.0
 private const val SIM_MAX_KMH = 2000
 
 /** One size for every round map button, so the left and right sides line up. */
+private const val CORRIDOR_LABEL = "5 km around your route"
 private val BUTTON_SIZE = 52.dp
 /** Flat look: a hairline edge instead of a heavy shadow keeps white buttons visible on busy maps. */
 private val FLAT_BORDER = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0x33000000))

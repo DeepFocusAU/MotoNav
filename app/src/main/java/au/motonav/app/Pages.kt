@@ -49,6 +49,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsTopHeight
@@ -136,7 +141,7 @@ fun LibraryPage(
     var clearingAll by remember { mutableStateOf(false) }
     var renamingWpt by remember { mutableStateOf<WaypointRef?>(null) }
     var deletingWpt by remember { mutableStateOf<WaypointRef?>(null) }
-    val date = remember { SimpleDateFormat("d MMM yyyy", Locale.getDefault()) }
+    val date = remember { SimpleDateFormat("d MMM yy", Locale.getDefault()) }
 
     FullScreenPage(
         title = "My tracks",
@@ -157,17 +162,23 @@ fun LibraryPage(
                 LibraryTab.TRACKS, LibraryTab.ROUTES -> {
                     val isRoutes = tab == LibraryTab.ROUTES
                     Text(
-                        if (isRoutes) "A route is a planned path between points. MotoNav works it out on the roads and tracks, and Nav follows it turn by turn. Save one from the route preview."
-                        else "A track is a breadcrumb of where someone actually rode: imported from a GPX file, or recorded by MotoNav when Track history is on.",
+                        if (isRoutes) "Routes are paths MotoNav planned on the roads, for turn-by-turn."
+                        else "Tracks are where someone actually rode: imported GPX or recorded here.",
                         style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                     )
-                    if (!isRoutes) Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("All", "Recorded", "Imported").forEachIndexed { i, label ->
-                            FilterChip(selected = source == i, onClick = { source = i }, label = { Text(label) })
+                    // Filters and sort share one row that scrolls sideways, to leave room for the list.
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (!isRoutes) {
+                            listOf("All", "Recorded", "Imported").forEachIndexed { i, label ->
+                                FilterChip(selected = source == i, onClick = { source = i }, label = { Text(label) })
+                            }
+                            Text("|", color = MaterialTheme.colorScheme.outline)
                         }
-                    }
-                    Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         LibrarySort.entries.forEach { s ->
                             FilterChip(selected = sort == s, onClick = { sort = s }, label = { Text(s.label) })
                         }
@@ -214,7 +225,7 @@ fun LibraryPage(
                                             color = if (rec) Color(0xFFD32F2F) else Color(0xFF546E7A),
                                             contentColor = Color.White,
                                         ) {
-                                            Text(if (rec) "● RECORDED IN MOTONAV" else "IMPORTED", fontSize = 10.sp,
+                                            Text(if (rec) "● RECORDED" else "IMPORTED", fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp))
                                         }
                                     }
@@ -226,17 +237,26 @@ fun LibraryPage(
                                         else -> "Imported"
                                     }
                                     Text(
-                                        "$kind · ${date.format(Date(item.addedMs))} · %.0f km".format(item.lengthKm) +
+                                        (if (isRoutes) "$kind · " else "") + "${date.format(Date(item.addedMs))} · %.0f km".format(item.lengthKm) +
                                             (remember(item.id, item.data) { item.data.ascentM }?.let { " · ↑ %,.0f m".format(it) } ?: "") +
-                                            if (item.data.waypoints.isNotEmpty()) " · ${item.data.waypoints.size} wpts" else "",
+                                            if (item.data.waypoints.isNotEmpty()) " · ${item.data.waypoints.size} wpt" else "",
                                         style = MaterialTheme.typography.bodySmall,
                                         maxLines = 2,
                                     )
                                 }
-                                if (isRoutes) TextButton(onClick = { onNavigate(item) }) { Text("Go") }
-                                else TextButton(onClick = { onFollow(item) }) { Text("Follow") }
-                                IconButton(onClick = { renaming = item }) { Icon(Icons.Rounded.Edit, contentDescription = "Rename") }
-                                IconButton(onClick = { deleting = item }) { Icon(Icons.Rounded.Delete, contentDescription = "Delete") }
+                                if (isRoutes) TextButton(onClick = { onNavigate(item) }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Go") }
+                                else TextButton(onClick = { onFollow(item) }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Follow") }
+                                // Rename and delete live in a menu, so names and stats get the width.
+                                Box {
+                                    var menu by remember { mutableStateOf(false) }
+                                    IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = "More for ${item.name}") }
+                                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                        DropdownMenuItem(text = { Text("Rename") }, leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                                            onClick = { menu = false; renaming = item })
+                                        DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(Icons.Rounded.Delete, null) },
+                                            onClick = { menu = false; deleting = item })
+                                    }
+                                }
                             }
                             HorizontalDivider()
                         }

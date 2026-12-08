@@ -100,12 +100,25 @@ class OfflineMaps(private val ctx: Context) {
     private var areas: List<OfflineArea> = emptyList()
 
     /** The area on screen, zoom 8 to 15 (or the layer's limit), if it is a sensible size. */
-    fun enqueueView(b: LatLngBounds, layer: BaseLayer) {
+    fun enqueueView(b: LatLngBounds, layer: BaseLayer, zoom: Int) {
         if (!layer.bulkOk) return
-        val top = minOf(MAX_ZOOM, layer.maxZoom)
-        if (estimate(b, MIN_ZOOM, top) > MAX_VIEW_TILES) return
-        for (z in MIN_ZOOM..top) eachTile(b, z) { x, y -> add(tileLayer(layer, z), z, x, y, "map view") }
+        // Only the latest view, one or two zooms deeper than shown, and only a screenful's worth:
+        // panning around must never pile up a huge queue.
+        cancel(VIEW_LABEL)
+        val top = minOf(layer.maxZoom, zoom + 2)
+        val from = maxOf(MIN_ZOOM, zoom)
+        if (from > top || estimate(b, from, top) > MAX_VIEW_TILES) return
+        for (z in from..top) eachTile(b, z) { x, y -> add(tileLayer(layer, z), z, x, y, VIEW_LABEL) }
         kick()
+    }
+
+    /** Drop everything still waiting under [label] (tiles already saved are kept). */
+    fun cancel(label: String) {
+        val gone = queue.filter { it.second == label }
+        if (gone.isEmpty()) return
+        queue.removeAll(gone.toSet())
+        gone.forEach { queuedKeys -= it.first }
+        publish()
     }
 
     /** A corridor along a track: the tile under each point plus its neighbours, zoom 10 to 15. */
@@ -354,7 +367,8 @@ class OfflineMaps(private val ctx: Context) {
     companion object {
         const val MIN_ZOOM = 8
         const val MAX_ZOOM = 15
-        const val MAX_VIEW_TILES = 20_000L
+        const val MAX_VIEW_TILES = 600L
+        const val VIEW_LABEL = "map view"
         const val AREA_MIN_ZOOM = 6
         const val CORRIDOR_MIN_ZOOM = 6
         const val MAX_CORRIDOR_ZOOM = 16
