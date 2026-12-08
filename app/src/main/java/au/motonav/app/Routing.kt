@@ -116,7 +116,9 @@ object Router {
         withContext(Dispatchers.Default) {
             if (!available(ctx)) error("No routing data on this phone yet")
             val e = engine(ctx)
-            val alts = if (stops.size == 2) 2 else 0
+            // Adventure asks for more ways there and puts the dirtiest first: Valhalla's motorcycle costing
+            // can only nudge toward dirt, so on a mostly-sealed trip the best dirt option is often an alternate.
+            val alts = if (stops.size == 2) (if (profile == RouteProfile.ADVENTURE) 3 else 2) else 0
             val json = JSONObject(e.routeRaw(request(stops, profile, alts).toString()))
             val trips = mutableListOf(json.getJSONObject("trip"))
             json.optJSONArray("alternates")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).optJSONObject("trip")?.let { trips += it } }
@@ -129,7 +131,8 @@ object Router {
                     if (acc.none { kotlin.math.abs(it.lengthKm - r.lengthKm) < 0.02 * r.lengthKm && kotlin.math.abs(it.timeSec - r.timeSec) < 0.02 * r.timeSec }) acc += r
                     acc
                 }
-            tagged(routes)
+            val t = tagged(routes)
+            if (profile == RouteProfile.ADVENTURE) t.sortedByDescending { it.surface?.unsealedKm ?: 0.0 } else t
         }
 
     /**
@@ -196,7 +199,7 @@ object Router {
                 r === fastest -> "Fastest"
                 r === dirtiest -> "Most dirt"
                 r === shortest -> "Shortest"
-                else -> "Alternative"
+                else -> ""
             })
         }
     }

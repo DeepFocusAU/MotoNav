@@ -181,7 +181,12 @@ object PlaceSearch {
 
     // ---------- Nearby categories (Overpass) ----------
 
-    private val OVERPASS = listOf("https://overpass-api.de/api/interpreter", "https://overpass.private.coffee/api/interpreter")
+    // Overpass servers are often busy; try the main one, then two community mirrors.
+    private val OVERPASS = listOf(
+        "https://overpass-api.de/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter",
+        "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+    )
 
     /** The nearest places of a [Category] around [centre]: 40 km first, then 120 km if that finds few. */
     suspend fun nearby(cat: Category, centre: GpxPoint): List<SearchResult> = withContext(Dispatchers.IO) {

@@ -165,6 +165,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     var fuelRangeKm by remember { mutableStateOf(prefs.getInt("fuel_range_km", 250)) }
     var editFuelRange by remember { mutableStateOf(false) }
     var searchPins by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
+    var searchPinsLabel by remember { mutableStateOf("") }
     // Stops still ahead on the route being ridden (for rerouting), and its destination.
     var tripStops by remember { mutableStateOf<List<GpxPoint>>(emptyList()) }
     var tripDest by remember { mutableStateOf<GpxPoint?>(null) }
@@ -1354,6 +1355,25 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             }
         }
 
+        // Search results on the map: a pill at the top says what they are; its X clears them.
+        if (searchPins.isNotEmpty() && plan == null && !navMode) {
+            Surface(
+                onClick = { searchPins = emptyList(); place = null },
+                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp),
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 2.dp,
+                border = FLAT_BORDER,
+            ) {
+                Row(Modifier.padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("%s · %d".format(searchPinsLabel.ifBlank { "Results" }, searchPins.size), style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold, maxLines = 1)
+                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Rounded.Close, contentDescription = "Clear search results", modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+
         if (editFuelRange) FuelRangeDialog(
             current = fuelRangeKm,
             onSave = { fuelRangeKm = it; prefs.edit().putInt("fuel_range_km", it).apply(); editFuelRange = false },
@@ -1579,9 +1599,10 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                         else -> planRoute(r.name, r.point)
                     }
                 },
-                onShowOnMap = { list, _ ->
+                onShowOnMap = { list, label ->
                     closeSearch()
                     searchPins = list
+                    searchPinsLabel = label
                     place = null
                     map?.locationComponent?.takeIf { it.isLocationComponentActivated }?.cameraMode = CameraMode.NONE
                     zoomTarget = GpxData("", emptyList(), list.map { GpxWaypoint(it.point, it.name, "") })

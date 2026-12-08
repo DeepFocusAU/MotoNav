@@ -40,7 +40,7 @@ class ScreensTest {
     private val options = listOf(
         route(83.0, 78, 21.0, 0.0, "Fastest", "via Hill End Road and Bridle Track"),
         route(71.0, 96, 48.0, 12.0, "Most dirt", "via Bridle Track and Turon River Road"),
-        route(92.0, 84, 4.0, 0.0, "Alternative", "via Sofala Road"),
+        route(92.0, 84, 4.0, 0.0, "", "via Sofala Road"),
     )
 
     @Test fun placeCard() = captureRoboImage("build/screens/1_place_card.png") {
@@ -64,7 +64,7 @@ class ScreensTest {
             RoutePlanCard(
                 RoutePlan("Royal Hotel Hill End", hillEnd,
                     stops = listOf(SearchResult("Ampol Kelso", "Fuel", -33.41, 149.60, "Map", PlaceKind.FUEL)),
-                    options = options.take(1), busy = false, fuelGapKm = mapOf(0 to 312.0)),
+                    options = listOf(route(312.0, 290, 140.0, 22.0, "Best", "via Bridle Track")), busy = false, fuelGapKm = mapOf(0 to 280.0)),
                 RouteProfile.ADVENTURE, true, {}, {}, {}, {}, {}, {}, {},
             )
         }

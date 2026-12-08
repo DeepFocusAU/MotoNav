@@ -321,7 +321,7 @@ private fun ResultRow(r: SearchResult, from: GpxPoint?, onPick: () -> Unit, onGo
             val away = from?.let { distanceAndBearing(it, r.point) }
             Text(listOfNotNull(away, r.detail.takeIf { it.isNotBlank() }).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         // One tap to route options (or, when adding a stop, the row itself picks it).
         if (!pickingStop) IconButton(onClick = onGo) {
@@ -335,9 +335,9 @@ private fun Tips(nearbyFirst: Boolean, online: Boolean, onNearbyFirst: (Boolean)
     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text("Try", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
         listOf(
-            "Hill End" to "towns, campgrounds, peaks, creeks",
-            "-33.87, 151.21" to "coordinates, also 33°52'S 151°12'E",
-            "56H 334000 6252000" to "an MGA grid reference",
+            "Hill End" to "towns, camps, peaks",
+            "-33.87 151.21" to "coordinates",
+            "56H 334000 6252000" to "MGA grid ref",
         ).forEach { (eg, what) ->
             Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(eg, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold,

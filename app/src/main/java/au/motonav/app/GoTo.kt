@@ -243,14 +243,17 @@ fun PlaceCard(
                             fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                 }
+                IconButton(onClick = { share(ctx, name, point) }, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Rounded.Share, contentDescription = "Share location", modifier = Modifier.size(20.dp))
+                }
                 IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) { Icon(Icons.Rounded.Close, contentDescription = "Close") }
             }
             // Coordinates and grid reference: tap to copy.
             Text(
-                Coords.format(point) + "   " + Coords.toGrid(point),
+                Coords.format(point) + "\nMGA " + Coords.toGrid(point),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .padding(top = 6.dp, end = 8.dp)
@@ -262,7 +265,7 @@ fun PlaceCard(
                 Button(
                     onClick = onDirections,
                     colors = ButtonDefaults.buttonColors(containerColor = GO_BLUE),
-                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
                     modifier = Modifier.height(44.dp).weight(1f),
                 ) {
                     Icon(Icons.Rounded.Directions, contentDescription = null, modifier = Modifier.size(20.dp))
@@ -273,7 +276,6 @@ fun PlaceCard(
                 RoundAction(if (favourite) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (favourite) "Saved" else "Save",
                     tint = if (favourite) Color(0xFFE6A100) else MaterialTheme.colorScheme.onSurface, onClick = onFavourite)
                 if (canSaveWaypoint) RoundAction(Icons.Rounded.AddLocationAlt, "Waypoint", onClick = onSaveWaypoint)
-                RoundAction(Icons.Rounded.Share, "Share", onClick = { share(ctx, name, point) })
             }
         }
     }
@@ -442,7 +444,7 @@ private fun RouteOptionRow(ctx: Context, r: RouteResult, selected: Boolean, show
             Text(formatTripTime(r.timeSec), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                 color = if (selected) GO_BLUE else MaterialTheme.colorScheme.onSurface, maxLines = 1)
             Spacer(Modifier.width(8.dp))
-            Text(formatKmShort(r.lengthKm * 1000) + if (!selected && dirt != null) " · $dirt" else "",
+            Text(formatKmShort(r.lengthKm * 1000) + if (!selected && dirt != null && !(showTag && r.tag.isNotEmpty())) " · $dirt" else "",
                 style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (showTag && r.tag.isNotEmpty()) {
                 val c = if (r.tag == "Most dirt") DIRT_BROWN else GO_BLUE
