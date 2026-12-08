@@ -370,7 +370,7 @@ add({
     "minzoom": 10, "filter": ["==", ["get", "class"], "peak"],
     "layout": {
         "icon-image": "peak",
-        "text-field": ["step", ["zoom"], ["to-string", ["get", "ele"]], 12,
+        "text-field": ["step", ["zoom"], ["to-string", ["get", "ele"]], 11,
                        ["concat", ["coalesce", ["get", "name"], ""], "\n", ["to-string", ["get", "ele"]], " m"]],
         "text-font": FONT, "text-size": 10, "text-offset": [0, 0.9], "text-anchor": "top",
         "text-optional": True,

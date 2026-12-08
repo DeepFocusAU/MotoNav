@@ -50,8 +50,14 @@ object Contours {
         return out
     }
 
-    /** Encoded vector tile; empty array when there are no lines (sea, flat). Null if no elevation data. */
-    fun tile(z: Int, x: Int, y: Int): ByteArray? {
+    /**
+     * Encoded vector tile; empty array when there are no lines (sea, flat). Null if no elevation data.
+     * [complete] is false when a neighbouring elevation tile couldn't be had: the edges are then
+     * approximate, so the caller shouldn't keep the result.
+     */
+    class Result(val mvt: ByteArray, val complete: Boolean)
+
+    fun tile(z: Int, x: Int, y: Int): Result? {
         val centre = dem(z, x, y) ?: return null
         val grid = FloatArray(G * G)
         val tiles = HashMap<Long, FloatArray?>()
@@ -98,8 +104,9 @@ object Contours {
             for (line in trace(level.toFloat(), ::at)) if (!tiny(line)) lines += level to line
             level += step
         }
-        if (lines.isEmpty()) return ByteArray(0)
-        return encode(lines, index, z)
+        val complete = tiles.values.all { it != null } && tiles.size == 8
+        if (lines.isEmpty()) return Result(ByteArray(0), complete)
+        return Result(encode(lines, index, z), complete)
     }
 
     /** Small closed loops (under ~4 px across) are noise at this scale. */

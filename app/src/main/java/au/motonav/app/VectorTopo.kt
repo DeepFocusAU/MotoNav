@@ -86,9 +86,9 @@ object VectorTopo {
     private val demTileRx = Regex("""^https://s3\.amazonaws\.com/elevation-tiles-prod/terrarium/(\d+)/(\d+)/(\d+)\.png""")
     private val contourRx = Regex("""^https://${Regex.escape(CONTOUR_HOST)}/(\d+)/(\d+)/(\d+)\.pbf""")
 
-    private fun ok(req: Request, data: ByteArray, type: String) = Response.Builder()
+    private fun ok(req: Request, data: ByteArray, type: String, keep: Boolean = true) = Response.Builder()
         .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-        .header("Cache-Control", "max-age=31536000")
+        .header("Cache-Control", if (keep) "max-age=31536000" else "no-store")
         .body(data.toResponseBody(type.toMediaType()))
         .build()
 
@@ -144,9 +144,11 @@ object VectorTopo {
     private fun contourResponse(req: Request, z: Int, x: Int, y: Int): Response {
         val f = file("CONTOURS", z, x, y)
         if (f.exists()) return if (f.length() > 0) ok(req, f.readBytes(), "application/x-protobuf") else empty(req, 204)
-        val mvt = runCatching { Contours.tile(z, x, y) }.getOrNull()
+        val res = runCatching { Contours.tile(z, x, y) }.getOrNull()
             ?: return empty(req, 404) // No elevation data (offline and not saved): try again later.
-        runCatching { save(f, mvt) }
-        return if (mvt.isEmpty()) empty(req, 204) else ok(req, mvt, "application/x-protobuf")
+        val mvt = res.mvt
+        // Only keep tiles whose edges were built from real neighbours, or a seam would stick forever.
+        if (res.complete) runCatching { save(f, mvt) }
+        return if (mvt.isEmpty()) empty(req, 204) else ok(req, mvt, "application/x-protobuf", keep = res.complete)
     }
 }
