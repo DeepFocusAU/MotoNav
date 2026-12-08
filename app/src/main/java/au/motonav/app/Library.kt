@@ -73,8 +73,11 @@ class Library(private val ctx: Context) {
         items: List<LibraryItem>,
         kind: ItemKind = ItemKind.TRACK,
     ): List<LibraryItem> {
-        val data = GpxParser.parse(bytes.inputStream())
-        if (data.tracks.isEmpty() && data.waypoints.isEmpty()) error("No tracks or waypoints in that file")
+        // The same file again: point at the copy already saved instead of adding a duplicate.
+        items.firstOrNull { it.kind == kind && File(dir, "${it.id}.gpx").let { f -> f.length() == bytes.size.toLong() && f.readBytes().contentEquals(bytes) } }
+            ?.let { throw AlreadyImported(it) }
+        val data = runCatching { GpxParser.parse(bytes.inputStream()) }.getOrElse { error("Not a GPX file") }
+        if (data.tracks.isEmpty() && data.waypoints.isEmpty()) error("No tracks or waypoints in it")
         val id = UUID.randomUUID().toString()
         File(dir, "$id.gpx").writeBytes(bytes)
         val name = data.name.ifBlank { fallbackName ?: data.tracks.firstOrNull()?.name ?: "GPX" }
@@ -201,3 +204,6 @@ fun List<LibraryItem>.visibleGpx(): GpxData? {
         v.flatMap { item -> item.data.waypoints.filterIndexed { i, _ -> i !in item.hiddenWpts } },
     )
 }
+
+/** Thrown when a GPX file is already in the library. */
+class AlreadyImported(val item: LibraryItem) : Exception("Already in My tracks: ${item.name}")

@@ -46,7 +46,10 @@ class MainActivity : ComponentActivity() {
         TileStore.init(this)
         // Riding: keep the screen on while the app is in front.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        enableEdgeToEdge()
+        // White status bar icons over a dark scrim, so they read on any map.
+        enableEdgeToEdge(
+            statusBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         incomingGpx.value = intent.gpxUri()
         inPopup.value = isInMultiWindowMode
         readDashStrip(intent)

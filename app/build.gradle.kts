@@ -13,8 +13,8 @@ android {
         // Galaxy Note 10 ships Android 9 (API 28) and updates to Android 12 (API 31).
         minSdk = 26
         targetSdk = 35
-        versionCode = 43
-        versionName = "0.12.5-dev"
+        versionCode = 45
+        versionName = "0.13.1-dev"
         // Phones only: 64-bit ARM. Dropping x86/32-bit native libraries cuts the APK size a lot.
         ndk { abiFilters += listOf("arm64-v8a") }
     }
@@ -56,7 +56,7 @@ dependencies {
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
 

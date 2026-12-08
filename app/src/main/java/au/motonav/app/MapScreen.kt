@@ -35,14 +35,23 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.rounded.Navigation
+import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Straighten
+import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.List
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -85,6 +94,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.layout.add
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -201,26 +215,36 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         var tracks = 0
         var wpts = 0
         val failed = mutableListOf<String>()
+        val already = mutableListOf<LibraryItem>()
+        var added = 0
         var last: GpxData? = null
         uris.forEach { uri ->
+            val file = uri.lastPathSegment?.substringAfterLast('/') ?: "file"
             runCatching { library.importUri(uri, items) }
-                .onSuccess { items = it; val d = it.first().data; tracks += d.tracks.size; wpts += d.waypoints.size; last = d }
-                .onFailure { failed += (uri.lastPathSegment?.substringAfterLast('/') ?: "file") }
+                .onSuccess { items = it; added++; val d = it.first().data; tracks += d.tracks.size; wpts += d.waypoints.size; last = d }
+                .onFailure { e ->
+                    if (e is AlreadyImported) { already += e.item; last = e.item.data }
+                    else failed += "$file (${e.message ?: "unreadable"})"
+                }
         }
+        // Anything already saved is shown again, in case it was hidden.
+        already.forEach { if (!it.visible) items = library.setVisible(items, it.id, true) }
         simTrackIndex = 0
         simRunning = false
         place = null
         // One file: zoom to it. Several: zoom to everything that was added.
-        zoomTarget = if (uris.size == 1) last else items.take(uris.size - failed.size).let { added ->
-            GpxData("", added.flatMap { it.data.tracks }, added.flatMap { it.data.waypoints })
+        zoomTarget = if (uris.size == 1) last else (items.take(added) + already).let { l ->
+            GpxData("", l.flatMap { it.data.tracks }, l.flatMap { it.data.waypoints })
         }.takeIf { it.tracks.isNotEmpty() || it.waypoints.isNotEmpty() }
-        val ok = uris.size - failed.size
-        val msg = buildString {
-            if (ok > 0) append("Added $ok file${if (ok > 1) "s" else ""}: $tracks tracks, $wpts waypoints")
-            if (failed.isNotEmpty()) { if (ok > 0) append(". "); append("Couldn't read ${failed.joinToString()}") }
-        }
-        notify(msg)
+        fun n(c: Int, w: String) = "$c $w${if (c == 1) "" else "s"}"
+        val msg = listOfNotNull(
+            if (added > 0) "Added ${n(tracks, "track")} and ${n(wpts, "waypoint")} to My tracks" else null,
+            if (already.isNotEmpty()) "Already in My tracks: ${already.joinToString { it.name }}" else null,
+            if (failed.isNotEmpty()) "Couldn't import ${failed.joinToString()}" else null,
+        ).joinToString(". ")
+        if (msg.isNotEmpty()) notify(msg)
     }
+
     fun importGpx(uri: Uri) = importGpx(listOf(uri))
 
 
@@ -583,6 +607,15 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             },
             modifier = Modifier.fillMaxSize(),
         )
+        // Status bar scrim: a soft dark fade behind the phone's time, battery and signal so the
+        // white icons read on any map, while the map still runs to the top edge.
+        Box(
+            Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .windowInsetsTopHeight(WindowInsets.statusBars.add(WindowInsets(top = 10.dp)))
+                .background(Brush.verticalGradient(listOf(Color(0x8C000000), Color(0x00000000)))),
+        )
 
         // My tracks, bottom left. Hidden while a bottom card is up.
         val cardShowing = place != null || (activeRoute != null && !navMode) || measuring || pickingArea
@@ -596,9 +629,10 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             shape = androidx.compose.foundation.shape.CircleShape,
             color = MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            shadowElevation = 3.dp,
+            shadowElevation = 1.dp,
+            border = FLAT_BORDER,
         ) {
-            Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.List, contentDescription = "My tracks") }
+            Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Route, contentDescription = "My tracks") }
         }
         // Measure, bottom left after My tracks (and SIM when shown).
         if (!cardShowing && !measuring) Surface(
@@ -611,9 +645,10 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             shape = androidx.compose.foundation.shape.CircleShape,
             color = MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            shadowElevation = 3.dp,
+            shadowElevation = 1.dp,
+            border = FLAT_BORDER,
         ) {
-            Box(contentAlignment = Alignment.Center) { RulerGlyph(MaterialTheme.colorScheme.onSurface) }
+            Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Straighten, contentDescription = "Measure distance") }
         }
         // Search, after Measure.
         if (!cardShowing) Surface(
@@ -626,9 +661,10 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             shape = androidx.compose.foundation.shape.CircleShape,
             color = MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            shadowElevation = 3.dp,
+            shadowElevation = 1.dp,
+            border = FLAT_BORDER,
         ) {
-            Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.Search, contentDescription = "Search") }
+            Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Search, contentDescription = "Search") }
         }
         // SIM / LIVE, beside My tracks. Only when the simulator is switched on in Settings.
         if (!cardShowing && simEnabled) Surface(
@@ -649,7 +685,8 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             shape = androidx.compose.foundation.shape.CircleShape,
             color = if (simMode) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.onSurface,
-            shadowElevation = 3.dp,
+            shadowElevation = 1.dp,
+            border = FLAT_BORDER,
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Text(if (simMode) "SIM" else "LIVE", fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -701,7 +738,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     androidx.compose.material3.IconButton(
                         onClick = { activeRoute = null; simRunning = false; navMode = false; simMode = false; fix = null; followTrack = false },
                         modifier = Modifier.size(36.dp),
-                    ) { Icon(Icons.Filled.Close, contentDescription = "End route", tint = Color.White) }
+                    ) { Icon(Icons.Rounded.Close, contentDescription = "End route", tint = Color.White) }
                 }
             }
         }
@@ -716,7 +753,8 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     .statusBarsPadding()
                     .padding(top = top, start = 12.dp),
                 shape = RoundedCornerShape(16.dp),
-                shadowElevation = 3.dp,
+                shadowElevation = 1.dp,
+            border = FLAT_BORDER,
                 color = Color.White.copy(alpha = 0.75f),
             ) {
                 val off = prog.offTrackM > OFF_TRACK_M
@@ -743,7 +781,8 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             shape = androidx.compose.foundation.shape.CircleShape,
             color = color,
             contentColor = contentColor,
-            shadowElevation = 3.dp,
+            shadowElevation = 1.dp,
+            border = FLAT_BORDER,
             modifier = Modifier.size(size).then(
                 if (label != null) Modifier.semantics { contentDescription = label } else Modifier
             ),
@@ -782,13 +821,14 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 )
             }
             if (compactHeight) RoundButton(onClick = { showSettings = true }) {
-                Icon(Icons.Filled.Settings, contentDescription = "Settings")
+                Icon(Icons.Rounded.Settings, contentDescription = "Settings")
             }
             if (offlineStatus.queued > 0) {
                 Surface(
                     onClick = { showOffline = true },
                     shape = RoundedCornerShape(20.dp),
-                    shadowElevation = 3.dp,
+                    shadowElevation = 1.dp,
+            border = FLAT_BORDER,
                     color = if (offlineStatus.active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
                 ) {
                     Text(
@@ -824,18 +864,18 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     map?.animateCamera(CameraUpdateFactory.zoomBy(dz), 250)
                 }
             }
-            RoundButton(onClick = { zoom(1.0) }, label = "Zoom in") { PlusGlyph(MaterialTheme.colorScheme.onSurface) }
-            RoundButton(onClick = { zoom(-1.0) }, label = "Zoom out") { PlusGlyph(MaterialTheme.colorScheme.onSurface, minus = true) }
+            RoundButton(onClick = { zoom(1.0) }, label = "Zoom in") { Icon(Icons.Rounded.Add, contentDescription = null) }
+            RoundButton(onClick = { zoom(-1.0) }, label = "Zoom out") { Icon(Icons.Rounded.Remove, contentDescription = null) }
             val modeButton: @Composable () -> Unit = {
                 RoundButton(
                     onClick = { navMode = !navMode },
                     color = if (navMode) Color(0xFF1565C0) else MaterialTheme.colorScheme.surface,
                     contentColor = if (navMode) Color.White else MaterialTheme.colorScheme.onSurface,
                     label = if (navMode) "Turn-by-turn view. Tap for map view" else "Map view. Tap for turn-by-turn view",
-                ) { Text(if (navMode) "NAV" else "MAP", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+                ) { Icon(if (navMode) Icons.Rounded.Navigation else Icons.Rounded.Map, contentDescription = null) }
             }
             val gearButton: @Composable () -> Unit = {
-                RoundButton(onClick = { showSettings = true }) { Icon(Icons.Filled.Settings, contentDescription = "Settings") }
+                RoundButton(onClick = { showSettings = true }) { Icon(Icons.Rounded.Settings, contentDescription = "Settings") }
             }
             val locButton: @Composable () -> Unit = {
                 RoundButton(
@@ -848,7 +888,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                             permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION))
                         }
                     },
-                ) { Icon(Icons.Filled.LocationOn, contentDescription = "Centre on my location") }
+                ) { Icon(Icons.Rounded.MyLocation, contentDescription = "Centre on my location") }
             }
             // On a short screen (e.g. a pop-up window above the dash) settings moves up under the compass.
             modeButton()
@@ -953,9 +993,9 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             when {
-                                simRunning -> PauseGlyph(MaterialTheme.colorScheme.onTertiary)
-                                sim.finished -> Icon(Icons.Filled.Refresh, contentDescription = "Again")
-                                else -> Icon(Icons.Filled.PlayArrow, contentDescription = "Play")
+                                simRunning -> Icon(Icons.Rounded.Pause, contentDescription = "Pause")
+                                sim.finished -> Icon(Icons.Rounded.Replay, contentDescription = "Again")
+                                else -> Icon(Icons.Rounded.PlayArrow, contentDescription = "Play")
                             }
                         }
                     }
@@ -972,7 +1012,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                             color = Color.Transparent,
                             modifier = Modifier.size(48.dp),
                         ) {
-                            Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.MoreVert, contentDescription = "Simulator settings") }
+                            Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.MoreVert, contentDescription = "Simulator settings") }
                         }
                     }
                 }
@@ -1497,6 +1537,8 @@ private const val SIM_MAX_KMH = 2000
 
 /** One size for every round map button, so the left and right sides line up. */
 private val BUTTON_SIZE = 52.dp
+/** Flat look: a hairline edge instead of a heavy shadow keeps white buttons visible on busy maps. */
+private val FLAT_BORDER = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0x33000000))
 
 private fun formatDuration(sec: Double): String {
     val m = (sec / 60).toInt()
