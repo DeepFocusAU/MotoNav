@@ -13,8 +13,8 @@ android {
         // Galaxy Note 10 ships Android 9 (API 28) and updates to Android 12 (API 31).
         minSdk = 26
         targetSdk = 35
-        versionCode = 49
-        versionName = "0.13.5-dev"
+        versionCode = 50
+        versionName = "0.13.6-dev"
         // Phones only: 64-bit ARM. Dropping x86/32-bit native libraries cuts the APK size a lot.
         ndk { abiFilters += listOf("arm64-v8a") }
     }

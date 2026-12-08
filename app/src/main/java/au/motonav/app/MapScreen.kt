@@ -140,6 +140,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     var showLibrary by remember { mutableStateOf(false) }
     var zoomTarget by remember { mutableStateOf<GpxData?>(null) }
     var lastZoomToMs by remember { mutableStateOf(0L) }  // when the map last flew to a track or route
+    var lastZoomData by remember { mutableStateOf<GpxData?>(null) }
     var place by remember { mutableStateOf<PlaceInfo?>(null) }
     var placeRouteStep by remember { mutableStateOf(false) }
     var metersPerPixel by remember { mutableStateOf(0.0) }
@@ -441,6 +442,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             if (m.locationComponent.isLocationComponentActivated) m.locationComponent.cameraMode = CameraMode.NONE
             m.zoomTo(target)
             lastZoomToMs = System.currentTimeMillis()
+            lastZoomData = target
             zoomTarget = null
         }
     }
@@ -455,6 +457,8 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         m.moveCamera(
             CameraUpdateFactory.paddingTo(0.0, 160.0 * density, 0.0, (if (simMode) 160.0 else 120.0) * density)
         )
+        // moveCamera cancels a fly-to that's under way (e.g. a GPX opened at start-up): fly again.
+        if (System.currentTimeMillis() - lastZoomToMs < 5000) lastZoomData?.let { m.zoomTo(it) }
         if (simMode) {
             m.enableLocation(context, s, useGps = false)
             simulator?.let {
