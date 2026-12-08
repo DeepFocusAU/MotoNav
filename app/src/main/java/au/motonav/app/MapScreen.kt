@@ -1279,6 +1279,13 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 favourite = fav,
                 canSaveWaypoint = pl.isPin || pl.kind != PlaceKind.WAYPOINT,
                 onDirections = { planRoute(pl.name, GpxPoint(pl.lat, pl.lon)) },
+                onRidePath = if (pl.kind == PlaceKind.TRACK || pl.kind == PlaceKind.ROUTE) items.firstOrNull { it.name == pl.name }
+                    ?.data?.tracks?.firstOrNull()?.points?.takeIf { it.size >= 2 }?.let { path ->
+                        {
+                            val item = items.first { it.name == pl.name }
+                            planSaved(pl.name, path, RouteProfile.entries.firstOrNull { it.name == item.profile } ?: routeProfile)
+                        }
+                    } else null,
                 onFavourite = {
                     val on = savedPlaces.toggleFavourite(SearchResult(pl.name, pl.desc, pl.lat, pl.lon, "Mine", pl.kind))
                     favTick++
@@ -1588,7 +1595,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 mapCentre = map?.cameraPosition?.target?.let { GpxPoint(it.latitude, it.longitude) },
                 online = remember { PlaceSearch.online(context) },
                 saved = savedPlaces,
-                title = if (stopMode) "Add a stop on the way" else "Search places, waypoints, coordinates",
+                title = if (stopMode) "Add a stop on the way" else "Search places or coordinates",
                 pickingStop = stopMode,
                 route = (activeRoute ?: plan?.chosen)?.points,
                 onPick = { r ->

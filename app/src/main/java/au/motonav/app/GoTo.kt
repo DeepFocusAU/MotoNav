@@ -221,6 +221,7 @@ fun PlaceCard(
     favourite: Boolean,
     canSaveWaypoint: Boolean,
     onDirections: () -> Unit,
+    onRidePath: (() -> Unit)? = null,
     onFavourite: () -> Unit,
     onSaveWaypoint: () -> Unit,
     onClose: () -> Unit,
@@ -261,6 +262,16 @@ fun PlaceCard(
                     .clickable { copyText(ctx, name, Coords.format(point)); onCopied("Coordinates copied") }
                     .padding(vertical = 4.dp),
             )
+            // A saved track or route: ride its own path rather than a fresh route.
+            if (onRidePath != null) OutlinedButton(
+                onClick = onRidePath,
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                modifier = Modifier.padding(top = 6.dp, end = 8.dp).fillMaxWidth().height(40.dp),
+            ) {
+                Icon(Icons.Rounded.Route, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Ride this " + if (kind == PlaceKind.ROUTE) "route" else "track", maxLines = 1)
+            }
             Row(Modifier.padding(top = 6.dp, end = 8.dp), verticalAlignment = Alignment.Top) {
                 Button(
                     onClick = onDirections,
@@ -286,7 +297,7 @@ fun PlaceCard(
 @Composable
 private fun RoundAction(icon: ImageVector, label: String, tint: Color = MaterialTheme.colorScheme.onSurface, onClick: () -> Unit) {
     Column(
-        Modifier.padding(start = 2.dp).width(52.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick),
+        Modifier.padding(start = 2.dp).width(62.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(

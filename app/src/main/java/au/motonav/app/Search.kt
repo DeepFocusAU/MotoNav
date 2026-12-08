@@ -184,8 +184,8 @@ object PlaceSearch {
     // Overpass servers are often busy; try the main one, then two community mirrors.
     private val OVERPASS = listOf(
         "https://overpass-api.de/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter",
         "https://overpass.private.coffee/api/interpreter",
-        "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
     )
 
     /** The nearest places of a [Category] around [centre]: 40 km first, then 120 km if that finds few. */
@@ -320,7 +320,7 @@ object PlaceSearch {
 
     private fun post(url: URL, form: String): String {
         val conn = (url.openConnection() as HttpURLConnection).apply {
-            connectTimeout = 8000; readTimeout = 25000
+            connectTimeout = 6000; readTimeout = 15000
             requestMethod = "POST"; doOutput = true
             setRequestProperty("User-Agent", UA)
             setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
