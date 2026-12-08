@@ -29,7 +29,9 @@ fun Style.showGpx(gpx: GpxData) {
     val trackFeatures = gpx.tracks.mapIndexed { i, t ->
         Feature.fromGeometry(LineString.fromLngLats(t.points.map { Point.fromLngLat(it.lon, it.lat) })).apply {
             addStringProperty("name", t.name)
-            addStringProperty("colour", TRACK_COLOURS[i % TRACK_COLOURS.size])
+            // Colour from the track itself, so it keeps its colour when others are shown, hidden or added.
+            val key = (t.name + t.points.size + (t.points.firstOrNull()?.let { "${it.lat}${it.lon}" } ?: "")).hashCode()
+            addStringProperty("colour", TRACK_COLOURS[Math.floorMod(key, TRACK_COLOURS.size)])
         }
     }
     val wptFeatures = gpx.waypoints.map { w ->
