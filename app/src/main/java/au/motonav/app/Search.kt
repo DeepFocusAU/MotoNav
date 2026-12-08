@@ -190,6 +190,46 @@ object PlaceSearch {
         out
     }
 
+    /**
+     * Places of a [Category] within 3 km of a route, ordered by how far along the route they are
+     * ("Fuel along your route"). The detail says how far along and how far off the route each one is.
+     */
+    suspend fun alongRoute(cat: Category, route: List<GpxPoint>, from: GpxPoint?): List<SearchResult> = withContext(Dispatchers.IO) {
+        if (route.size < 2) return@withContext emptyList()
+        // Cumulative distance at each vertex, then a thinned copy (at most ~120 points) for the query.
+        val cum = DoubleArray(route.size)
+        for (i in 1 until route.size) cum[i] = cum[i - 1] + TrackSimulator.distanceM(route[i - 1], route[i])
+        val step = (cum.last() / 120).coerceAtLeast(500.0)
+        val thin = mutableListOf(0)
+        for (i in 1 until route.size) if (cum[i] - cum[thin.last()] >= step) thin += i
+        if (thin.last() != route.lastIndex) thin += route.lastIndex
+        val line = thin.joinToString(",") { "%.4f,%.4f".format(java.util.Locale.ROOT, route[it].lat, route[it].lon) }
+        val parts = cat.tags.joinToString("") { t ->
+            val (k, v) = t.split('=')
+            "nwr[\"$k\"=\"$v\"](around:3000,$line);"
+        }
+        val ql = "[out:json][timeout:25];($parts);out center 300;"
+        var body: String? = null
+        var last: Throwable? = null
+        for (endpoint in OVERPASS) {
+            try { body = post(URL(endpoint), "data=" + URLEncoder.encode(ql, "UTF-8")); break } catch (t: Throwable) { last = t }
+        }
+        val found = parseOverpass(body ?: throw (last ?: IllegalStateException("Along-route search failed")), cat, route.first(), limit = 300)
+        // Where along the route (nearest thinned vertex), skipping anything already behind the rider.
+        val startAt = from?.let { f -> thin.minByOrNull { TrackSimulator.distanceM(route[it], f) } }?.let { cum[it] } ?: 0.0
+        found.map { r ->
+            val i = thin.minByOrNull { TrackSimulator.distanceM(route[it], r.point) } ?: 0
+            Triple(r, cum[i] - startAt, TrackSimulator.distanceM(route[i], r.point))
+        }.filter { it.second > -1000 }
+            .sortedBy { it.second }
+            .take(40)
+            .map { (r, along, off) ->
+                val where = (if (along < 1000) "Just ahead" else "%,.0f km along".format(along / 1000)) +
+                    (if (off > 300) " · %.1f km off route".format(off / 1000) else " · on route")
+                r.copy(detail = listOf(where, r.detail).filter { it.isNotBlank() }.joinToString(" · "))
+            }
+    }
+
     private fun nearbyWithin(cat: Category, centre: GpxPoint, radiusM: Int): List<SearchResult> {
         // Two decimal places (about 1 km) is plenty for "nearest fuel".
         val lat = "%.2f".format(java.util.Locale.ROOT, centre.lat)
@@ -209,7 +249,7 @@ object PlaceSearch {
         throw last ?: IllegalStateException("Nearby search failed")
     }
 
-    private fun parseOverpass(body: String, cat: Category, centre: GpxPoint): List<SearchResult> {
+    private fun parseOverpass(body: String, cat: Category, centre: GpxPoint, limit: Int = 40): List<SearchResult> {
         val els = JSONObject(body).optJSONArray("elements") ?: JSONArray()
         return (0 until els.length()).mapNotNull { i ->
             val e = els.getJSONObject(i)
@@ -240,7 +280,7 @@ object PlaceSearch {
             )
         }.sortedBy { TrackSimulator.distanceM(centre, it.point) }
             .distinctBy { "${it.name}|${"%.3f".format(it.lat)}|${"%.3f".format(it.lon)}" }
-            .take(40)
+            .take(limit)
     }
 
     // ---------- HTTP ----------

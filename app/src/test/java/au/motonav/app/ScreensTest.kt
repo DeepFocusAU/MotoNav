@@ -75,7 +75,7 @@ class ScreensTest {
     }
 
     @Test fun activeRoute() = captureRoboImage("build/screens/5_route_paused.png") {
-        OnMap { ActiveRouteCard(options[1], saved = false, busy = false, onCancel = {}, onSave = {}, onResume = {}) }
+        OnMap { ActiveRouteCard(options[1], "Royal Hotel Hill End", saved = false, busy = false, onCancel = {}, onSave = {}, onResume = {}) }
     }
 
     @Test fun searchEmpty() {

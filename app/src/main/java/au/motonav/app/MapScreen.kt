@@ -165,6 +165,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     // Stops still ahead on the route being ridden (for rerouting), and its destination.
     var tripStops by remember { mutableStateOf<List<GpxPoint>>(emptyList()) }
     var tripDest by remember { mutableStateOf<GpxPoint?>(null) }
+    var tripDestName by remember { mutableStateOf("") }
     // Download maps: pick an area inside a frame on the map.
     var pickingArea by remember { mutableStateOf(false) }
     var areaFrame by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
@@ -372,6 +373,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         activeRoute = r
         tripStops = p.stops.map { it.point }
         tripDest = p.dest
+        tripDestName = p.destName
         followTrack = true
         routeSaved = p.fromSaved
         simRunning = false
@@ -1246,6 +1248,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             val r = activeRoute!!
             ActiveRouteCard(
                 r = r,
+                destName = tripDestName,
                 saved = routeSaved,
                 busy = routing,
                 onCancel = { activeRoute = null; tripStops = emptyList(); tripDest = null; simRunning = false; followTrack = false },
@@ -1478,6 +1481,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 saved = savedPlaces,
                 title = if (stopMode) "Add a stop on the way" else "Search places, waypoints, coordinates",
                 pickingStop = stopMode,
+                route = (activeRoute ?: plan?.chosen)?.points,
                 onPick = { r ->
                     val p = plan
                     if (stopMode && p != null) {
@@ -1489,7 +1493,18 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                         showPlace(r)
                     }
                 },
-                onDirections = { r -> closeSearch(); planRoute(r.name, r.point) },
+                onDirections = { r ->
+                    closeSearch()
+                    val p = plan
+                    val dest = tripDest
+                    when {
+                        // While planning or riding a route, a place picked from "along route" becomes a stop on it.
+                        p != null && !stopMode -> planRoute(p.destName, p.dest, p.stops + r, routeProfile, p.fromSaved)
+                        activeRoute != null && dest != null ->
+                            planRoute(tripDestName, dest, listOf(r) + tripStops.map { SearchResult("Stop", "", it.lat, it.lon, "Mine") }, routeProfile)
+                        else -> planRoute(r.name, r.point)
+                    }
+                },
                 onShowOnMap = { list, _ ->
                     closeSearch()
                     searchPins = list

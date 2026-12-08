@@ -186,6 +186,19 @@ private fun share(ctx: Context, name: String, p: GpxPoint) {
     ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share location"))
 }
 
+/** Go-to screens use blue for every accent (text buttons, switches, progress) so nothing clashes with Go. */
+@Composable
+fun GoTheme(content: @Composable () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    MaterialTheme(
+        colorScheme = c.copy(primary = GO_BLUE, onPrimary = Color.White, primaryContainer = Color(0xFFD6E4F7), onPrimaryContainer = Color(0xFF0D3A73),
+            secondaryContainer = Color(0xFFD6E4F7), surfaceVariant = Color(0xFFEEF1F4)),
+        typography = MaterialTheme.typography,
+        shapes = MaterialTheme.shapes,
+        content = content,
+    )
+}
+
 private val cardMod = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).fillMaxWidth()
 
 /**
@@ -209,16 +222,20 @@ fun PlaceCard(
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
+    GoTheme {
     Card(modifier.then(cardMod), elevation = CardDefaults.cardElevation(6.dp), shape = RoundedCornerShape(20.dp)) {
-        Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 12.dp)) {
+        Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp)) {
             Row(verticalAlignment = Alignment.Top) {
                 KindBadge(kind)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f).padding(top = 2.dp)) {
                     Text(name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    val sub = listOfNotNull(desc.takeIf { it.isNotBlank() }, here?.let { distanceAndBearing(it, point) + " away" })
-                    if (sub.isNotEmpty()) Text(sub.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    if (desc.isNotBlank()) Text(desc, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    here?.let {
+                        Text(distanceAndBearing(it, point) + " from you", style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
                 }
                 IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) { Icon(Icons.Rounded.Close, contentDescription = "Close") }
             }
@@ -235,7 +252,7 @@ fun PlaceCard(
                     .clickable { copyText(ctx, name, Coords.format(point)); onCopied("Coordinates copied") }
                     .padding(vertical = 4.dp),
             )
-            Row(Modifier.padding(top = 6.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(top = 6.dp, end = 8.dp), verticalAlignment = Alignment.Top) {
                 Button(
                     onClick = onDirections,
                     colors = ButtonDefaults.buttonColors(containerColor = GO_BLUE),
@@ -247,25 +264,29 @@ fun PlaceCard(
                     Text("Directions", fontWeight = FontWeight.Bold, maxLines = 1)
                 }
                 Spacer(Modifier.width(6.dp))
-                RoundAction(if (favourite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                    if (favourite) "Remove from favourites" else "Add to favourites",
+                RoundAction(if (favourite) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (favourite) "Saved" else "Save",
                     tint = if (favourite) Color(0xFFE6A100) else MaterialTheme.colorScheme.onSurface, onClick = onFavourite)
-                if (canSaveWaypoint) RoundAction(Icons.Rounded.AddLocationAlt, "Save as waypoint", onClick = onSaveWaypoint)
-                RoundAction(Icons.Rounded.Share, "Share location", onClick = { share(ctx, name, point) })
+                if (canSaveWaypoint) RoundAction(Icons.Rounded.AddLocationAlt, "Waypoint", onClick = onSaveWaypoint)
+                RoundAction(Icons.Rounded.Share, "Share", onClick = { share(ctx, name, point) })
             }
         }
     }
+    }
 }
 
+/** A round icon button with a small label under it (Google Maps style). */
 @Composable
 private fun RoundAction(icon: ImageVector, label: String, tint: Color = MaterialTheme.colorScheme.onSurface, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.padding(start = 4.dp).size(44.dp),
-    ) { Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp)) } }
+    Column(
+        Modifier.padding(start = 2.dp).width(52.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.size(40.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp)) }
+        Text(label, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 /**
@@ -287,8 +308,9 @@ fun RoutePlanCard(
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
+    GoTheme {
     Card(modifier.then(cardMod), elevation = CardDefaults.cardElevation(6.dp), shape = RoundedCornerShape(20.dp)) {
-        Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 12.dp)) {
+        Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Flag, contentDescription = null, tint = Color(0xFFD32F2F), modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(6.dp))
@@ -317,11 +339,19 @@ fun RoutePlanCard(
             if (plan.stops.isNotEmpty()) {
                 plan.stops.forEachIndexed { i, s ->
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 4.dp)) {
-                        Box(Modifier.size(18.dp).background(Color(0xFF455A64), CircleShape), contentAlignment = Alignment.Center) {
-                            Text("${i + 1}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Box(Modifier.size(20.dp).background(Color(0xFF455A64), CircleShape), contentAlignment = Alignment.Center) {
+                            Text("${i + 1}", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                                style = androidx.compose.ui.text.TextStyle(
+                                    platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                                    lineHeight = 11.sp,
+                                    lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
+                                        androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
+                                        androidx.compose.ui.text.style.LineHeightStyle.Trim.Both,
+                                    ),
+                                ))
                         }
                         Spacer(Modifier.width(8.dp))
-                        Text("Stop: " + s.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        Text("Stop: " + s.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f))
                         IconButton(onClick = { onRemoveStop(i) }, modifier = Modifier.size(32.dp)) {
                             Icon(Icons.Rounded.Close, contentDescription = "Remove stop", modifier = Modifier.size(16.dp))
@@ -331,7 +361,7 @@ fun RoutePlanCard(
             }
             when {
                 plan.busy -> Column(Modifier.padding(end = 8.dp, top = 6.dp, bottom = 6.dp)) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth(), color = GO_BLUE)
+                    LinearProgressIndicator(Modifier.fillMaxWidth(), color = GO_BLUE, trackColor = GO_BLUE.copy(alpha = 0.15f))
                     Text("Finding routes offline…", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
                 }
                 plan.error != null -> Text(
@@ -339,11 +369,11 @@ fun RoutePlanCard(
                     style = MaterialTheme.typography.bodyMedium, color = Color(0xFFC62828),
                     modifier = Modifier.padding(end = 8.dp, top = 6.dp, bottom = 6.dp),
                 )
-                else -> Column(Modifier.heightIn(max = 230.dp).verticalScroll(rememberScrollState()).padding(end = 8.dp)) {
+                else -> Column(Modifier.heightIn(max = 196.dp).verticalScroll(rememberScrollState()).padding(end = 8.dp)) {
                     plan.options.forEachIndexed { i, r -> RouteOptionRow(ctx, r, i == plan.selected, plan.options.size > 1) { onSelect(i) } }
                 }
             }
-            Row(Modifier.padding(top = 6.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(top = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onAddStop, enabled = !plan.busy, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Add stop", maxLines = 1) }
                 if (plan.chosen != null && !plan.fromSaved) TextButton(onClick = onSave, enabled = !plan.busy, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Save", maxLines = 1) }
                 Spacer(Modifier.weight(1f))
@@ -361,11 +391,14 @@ fun RoutePlanCard(
             }
         }
     }
+    }
 }
 
 @Composable
 private fun RouteOptionRow(ctx: Context, r: RouteResult, selected: Boolean, showTag: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
+    val s = r.surface
+    val dirt = s?.let { if (it.unsealedKm >= 0.5) "%.0f km dirt".format(it.unsealedKm) else "sealed" }
     Column(
         Modifier
             .padding(vertical = 3.dp)
@@ -374,30 +407,30 @@ private fun RouteOptionRow(ctx: Context, r: RouteResult, selected: Boolean, show
             .then(if (selected) Modifier.background(GO_BLUE.copy(alpha = 0.08f)).border(1.5.dp, GO_BLUE, shape)
                   else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .padding(horizontal = 10.dp, vertical = if (selected) 7.dp else 6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(formatTripTime(r.timeSec), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
                 color = if (selected) GO_BLUE else MaterialTheme.colorScheme.onSurface, maxLines = 1)
             Spacer(Modifier.width(8.dp))
-            Text(formatKmShort(r.lengthKm * 1000), style = MaterialTheme.typography.bodyMedium, maxLines = 1)
-            Spacer(Modifier.weight(1f))
+            Text(formatKmShort(r.lengthKm * 1000) + if (!selected && dirt != null) " · $dirt" else "",
+                style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (showTag && r.tag.isNotEmpty()) {
-                Text(r.tag, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1,
-                    color = if (r.tag == "Most dirt") DIRT_BROWN else GO_BLUE,
-                    modifier = Modifier.background((if (r.tag == "Most dirt") DIRT_BROWN else GO_BLUE).copy(alpha = 0.12f), RoundedCornerShape(50))
-                        .padding(horizontal = 7.dp, vertical = 2.dp))
+                val c = if (r.tag == "Most dirt") DIRT_BROWN else GO_BLUE
+                Text(r.tag, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1, color = c,
+                    modifier = Modifier.padding(start = 4.dp).background(c.copy(alpha = 0.12f), RoundedCornerShape(50)).padding(horizontal = 7.dp, vertical = 2.dp))
             }
         }
-        val s = r.surface
-        val dirt = s?.let { if (it.unsealedKm >= 0.5) "%.0f km dirt".format(it.unsealedKm) else "All sealed" }
-        Text(
-            listOfNotNull("Arrive " + arrivalTime(ctx, r.timeSec), dirt).joinToString(" · "),
-            style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
-        if (s != null && s.totalKm > 0) SurfaceBar(s, Modifier.padding(top = 4.dp))
-        if (r.via.isNotEmpty()) Text(r.via, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+        // Only the picked route shows its full detail; the others stay one line so the map keeps its room.
+        if (selected) {
+            Text(
+                listOfNotNull("Arrive " + arrivalTime(ctx, r.timeSec), dirt?.replaceFirstChar { it.uppercase() }).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            if (s != null && s.totalKm > 0) SurfaceBar(s, Modifier.padding(top = 4.dp))
+            if (r.via.isNotEmpty()) Text(r.via, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+        }
     }
 }
 
@@ -419,6 +452,7 @@ fun SurfaceBar(s: RouteSurface, modifier: Modifier = Modifier) {
 @Composable
 fun ActiveRouteCard(
     r: RouteResult,
+    destName: String,
     saved: Boolean,
     busy: Boolean,
     onCancel: () -> Unit,
@@ -427,8 +461,15 @@ fun ActiveRouteCard(
     modifier: Modifier = Modifier,
 ) {
     val ctx = LocalContext.current
+    GoTheme {
     Card(modifier.then(cardMod), elevation = CardDefaults.cardElevation(6.dp), shape = RoundedCornerShape(20.dp)) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Flag, contentDescription = null, tint = Color(0xFFD32F2F), modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (destName.isNotBlank()) "To $destName" else "Route ready", style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(formatTripTime(r.timeSec), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = GO_BLUE)
                 Spacer(Modifier.width(8.dp))
@@ -440,10 +481,11 @@ fun ActiveRouteCard(
             )
             r.surface?.takeIf { it.totalKm > 0 }?.let { SurfaceBar(it, Modifier.padding(top = 4.dp)) }
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (busy) Text("Working it out…", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                TextButton(onClick = onCancel, contentPadding = PaddingValues(horizontal = 0.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFC62828))) { Text("End route") }
+                if (!saved) TextButton(onClick = onSave, enabled = !busy, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Save") }
+                if (busy) Text("Rerouting…", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                 else Spacer(Modifier.weight(1f))
-                TextButton(onClick = onCancel) { Text("End route") }
-                if (!saved) TextButton(onClick = onSave, enabled = !busy) { Text("Save") }
                 Button(onClick = onResume, enabled = !busy, colors = ButtonDefaults.buttonColors(containerColor = GO_BLUE),
                     modifier = Modifier.height(44.dp)) {
                     Icon(Icons.Rounded.Navigation, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -452,6 +494,7 @@ fun ActiveRouteCard(
                 }
             }
         }
+    }
     }
 }
 

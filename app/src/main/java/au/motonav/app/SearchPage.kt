@@ -3,6 +3,7 @@ package au.motonav.app
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -80,8 +81,9 @@ fun SearchPage(
     mapCentre: GpxPoint?,
     online: Boolean,
     saved: SavedPlaces,
-    title: String = "Search places, waypoints, coordinates",
+    title: String = "Search places or coordinates",
     pickingStop: Boolean = false,
+    route: List<GpxPoint>? = null,
     onPick: (SearchResult) -> Unit,
     onDirections: (SearchResult) -> Unit,
     onShowOnMap: (List<SearchResult>, String) -> Unit,
@@ -92,6 +94,8 @@ fun SearchPage(
     var nearbyFirst by remember { mutableStateOf(prefs.getBoolean("search_nearby_first", true)) }
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf<Category?>(null) }
+    // With a route planned or being ridden, the quick buttons search along it (3 km either side).
+    var alongRoute by remember { mutableStateOf(route != null) }
     var remote by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -120,16 +124,23 @@ fun SearchPage(
             .onFailure { error = "Online search didn't answer. Your own places still show." }
         busy = false
     }
-    LaunchedEffect(category) {
+    LaunchedEffect(category, alongRoute) {
         val cat = category ?: return@LaunchedEffect
         val centre = mapCentre ?: here
         remote = emptyList(); error = null
-        if (centre == null) { error = "Waiting for the map"; return@LaunchedEffect }
         if (!online) { error = "Nearby search needs a connection."; return@LaunchedEffect }
         busy = true
-        runCatching { PlaceSearch.nearby(cat, centre) }
-            .onSuccess { remote = it; if (it.isEmpty()) error = "No ${cat.label.lowercase()} found within 120 km of the map." }
-            .onFailure { error = "Nearby search didn't answer. Try again in a moment." }
+        if (alongRoute && route != null) {
+            runCatching { PlaceSearch.alongRoute(cat, route, here) }
+                .onSuccess { remote = it; if (it.isEmpty()) error = "No ${cat.label.lowercase()} within 3 km of the route ahead." }
+                .onFailure { error = "Along-route search didn't answer. Try again in a moment." }
+        } else if (centre == null) {
+            error = "Waiting for the map"
+        } else {
+            runCatching { PlaceSearch.nearby(cat, centre) }
+                .onSuccess { remote = it; if (it.isEmpty()) error = "No ${cat.label.lowercase()} found within 120 km of the map." }
+                .onFailure { error = "Nearby search didn't answer. Try again in a moment." }
+        }
         busy = false
     }
 
@@ -145,6 +156,7 @@ fun SearchPage(
     }
 
     BackHandler(onBack = { if (category != null) category = null else onClose() })
+    GoTheme {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.navigationBarsPadding()) {
             Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(Color(0xFF1E2A30)))
@@ -161,7 +173,7 @@ fun SearchPage(
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         if (query.isEmpty()) Text(
-                            category?.let { "${it.label} near the map" } ?: title,
+                            category?.let { "${it.label} " + if (alongRoute && route != null) "along your route" else "near the map" } ?: title,
                             style = MaterialTheme.typography.bodyLarge,
                             color = if (category != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -206,6 +218,21 @@ fun SearchPage(
                     }
                 }
             }
+            if (category != null && route != null) {
+                Row(Modifier.padding(start = 12.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(true to "Along route", false to "Near the map").forEach { (v, label) ->
+                        val on = alongRoute == v
+                        Surface(
+                            onClick = { alongRoute = v },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (on) GO_BLUE.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
+                            contentColor = if (on) GO_BLUE else MaterialTheme.colorScheme.onSurfaceVariant,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, if (on) GO_BLUE else MaterialTheme.colorScheme.outlineVariant),
+                        ) { Text(label, Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (on) FontWeight.Bold else FontWeight.Normal) }
+                    }
+                }
+            }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = GO_BLUE) else Spacer(Modifier.height(2.dp))
             HorizontalDivider()
 
@@ -219,7 +246,9 @@ fun SearchPage(
                     if (recents.isNotEmpty()) {
                         item {
                             SectionHeader("Recent", Icons.Rounded.History) {
-                                TextButton(onClick = { saved.clearRecents(); recents = emptyList() }) { Text("Clear") }
+                                Text("Clear", style = MaterialTheme.typography.labelLarge, color = GO_BLUE,
+                                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { saved.clearRecents(); recents = emptyList() }
+                                        .padding(horizontal = 12.dp, vertical = 4.dp))
                             }
                         }
                         items(recents) { r -> ResultRow(r, from, { pick(r) }, { go(r) }, pickingStop) }
@@ -237,7 +266,7 @@ fun SearchPage(
                     }
                     if (remote.isNotEmpty()) {
                         item {
-                            SectionHeader(category?.let { "${it.label} · nearest first" } ?: "Places") {
+                            SectionHeader(category?.let { "${it.label} · " + if (alongRoute && route != null) "in route order" else "nearest first" } ?: "Places") {
                                 if (!pickingStop) TextButton(onClick = { keyboard?.hide(); onShowOnMap(remote, category?.label ?: query.trim()) }) {
                                     Icon(Icons.Rounded.Map, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(4.dp))
@@ -264,10 +293,11 @@ fun SearchPage(
         }
     }
 }
+}
 
 @Composable
 private fun SectionHeader(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, action: @Composable () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) {
             Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
@@ -291,7 +321,7 @@ private fun ResultRow(r: SearchResult, from: GpxPoint?, onPick: () -> Unit, onGo
             val away = from?.let { distanceAndBearing(it, r.point) }
             Text(listOfNotNull(away, r.detail.takeIf { it.isNotBlank() }).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         // One tap to route options (or, when adding a stop, the row itself picks it).
         if (!pickingStop) IconButton(onClick = onGo) {
@@ -303,26 +333,28 @@ private fun ResultRow(r: SearchResult, from: GpxPoint?, onPick: () -> Unit, onGo
 @Composable
 private fun Tips(nearbyFirst: Boolean, online: Boolean, onNearbyFirst: (Boolean) -> Unit) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Search", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Try", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        listOf(
+            "Hill End" to "towns, campgrounds, peaks, creeks",
+            "-33.87, 151.21" to "coordinates, also 33°52'S 151°12'E",
+            "56H 334000 6252000" to "an MGA grid reference",
+        ).forEach { (eg, what) ->
+            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(eg, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(what, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
-        Text(
-            "Towns, campgrounds, tracks, peaks and creeks across Australia, plus your waypoints, tracks and routes (those work offline). " +
-                "Coordinates work too: -33.87, 151.21 or 33°52'S 151°12'E, or an MGA grid ref like 56H 334000 6252000.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 4.dp),
-        )
-        Row(Modifier.fillMaxWidth().padding(top = 10.dp).clickable { onNearbyFirst(!nearbyFirst) }, verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp).clickable { onNearbyFirst(!nearbyFirst) }, verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Nearby results first", style = MaterialTheme.typography.bodyMedium)
-                Text("Sends a rough area (about 10 km) with the search", style = MaterialTheme.typography.bodySmall,
+                Text("Sends a rough area (about 10 km)", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Switch(checked = nearbyFirst, onCheckedChange = onNearbyFirst)
         }
-        if (!online) Text("You're offline: only your own places and coordinates can be searched.",
-            style = MaterialTheme.typography.bodySmall, color = Color(0xFFC62828), modifier = Modifier.padding(top = 8.dp))
+        if (!online) Text("Offline: your waypoints, tracks, favourites and coordinates still work.",
+            style = MaterialTheme.typography.bodyMedium, color = Color(0xFFC62828), modifier = Modifier.padding(top = 8.dp))
     }
 }
