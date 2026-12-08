@@ -145,6 +145,7 @@ object Router {
             if (!available(ctx)) error("No routing data on this phone yet")
             require(path.size >= 2) { "That track has no path" }
             val e = engine(ctx)
+            val path = bridgeGaps(e, path, profile)
             val thin = thinPath(path, 25.0)
             val pathKm = path.zipWithNext { a, b -> TrackSimulator.distanceM(a, b) }.sum() / 1000
             val main = runCatching {
@@ -174,12 +175,37 @@ object Router {
 
     /** A track ridden exactly as drawn: its own points, a start and an arrive prompt, time at a typical ADV pace. */
     private fun asDrawn(path: List<GpxPoint>, pathKm: Double, profile: RouteProfile): RouteResult {
-        val kmh = when (profile) { RouteProfile.TAR -> 60.0; RouteProfile.GRAVEL -> 45.0; RouteProfile.ADVENTURE -> 35.0 }
-        val ms = listOf(
-            Maneuver("Follow the track", "Follow the track", pathKm, 0, 1),
-            Maneuver("You have arrived at the end of the track", "You have arrived", 0.0, path.lastIndex, 4),
-        )
+        // The surface is unknown, so even Tar gets a dirt-friendly pace.
+        val kmh = when (profile) { RouteProfile.TAR -> 45.0; RouteProfile.GRAVEL -> 40.0; RouteProfile.ADVENTURE -> 32.0 }
+        // A silent "Follow the track" marker every km keeps the banner saying so (rather than counting down to the end).
+        val ms = mutableListOf(Maneuver("Follow the track", "Follow the track", pathKm, 0, 1))
+        var acc = 0.0
+        var nextMark = 1000.0
+        for (i in 1 until path.size) {
+            acc += TrackSimulator.distanceM(path[i - 1], path[i])
+            if (acc >= nextMark && pathKm * 1000 - acc > 600) {
+                ms += Maneuver("Follow the track", "", 0.0, i, 8)
+                nextMark = acc + 1000.0
+            }
+        }
+        ms += Maneuver("You have arrived at the end of the track", "You have arrived", 0.0, path.lastIndex, 4)
         return RouteResult(path, ms, pathKm, pathKm / kmh * 3600, profile)
+    }
+
+    /** Join the gaps between tracks in one file (day 1 ends, day 2 starts) with routed road, not a straight line. */
+    private fun bridgeGaps(e: Valhalla, path: List<GpxPoint>, profile: RouteProfile): List<GpxPoint> {
+        val out = mutableListOf(path.first())
+        for (i in 1 until path.size) {
+            val a = out.last(); val b = path[i]
+            if (TrackSimulator.distanceM(a, b) > 1500) {
+                runCatching {
+                    val trip = JSONObject(e.routeRaw(request(listOf(a, b), profile, 0).toString())).getJSONObject("trip")
+                    out += parse(trip, profile).points.drop(1).dropLast(1)
+                }
+            }
+            out += b
+        }
+        return out
     }
 
     /** One route after another (the second starts where the first ends). */

@@ -614,6 +614,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     }
     LaunchedEffect(nextManeuver?.first, nextManeuver?.third?.let { (it / 50).toInt() }) {
         val (i, m, d) = nextManeuver ?: return@LaunchedEffect
+        if (m.verbal.isBlank()) return@LaunchedEffect  // silent markers ("Follow the track")
         if (d < 600 && d > 150 && announced.add("far$i")) {
             say("In %d metres, %s".format(((d / 100).toInt() * 100).coerceAtLeast(100), m.verbal), "far$i")
         } else if (d <= 90 && announced.add("now$i")) {
