@@ -390,7 +390,7 @@ fun RoutePlanCard(
                     style = MaterialTheme.typography.bodyMedium, color = Color(0xFFC62828),
                     modifier = Modifier.padding(end = 8.dp, top = 6.dp, bottom = 6.dp),
                 )
-                else -> Column(Modifier.heightIn(max = 196.dp).verticalScroll(rememberScrollState()).padding(end = 8.dp)) {
+                else -> Column(Modifier.heightIn(max = 236.dp).verticalScroll(rememberScrollState()).padding(end = 8.dp, bottom = 4.dp)) {
                     plan.options.forEachIndexed { i, r -> RouteOptionRow(ctx, r, i == plan.selected, plan.options.size > 1) { onSelect(i) } }
                 }
             }
