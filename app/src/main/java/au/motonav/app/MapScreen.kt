@@ -346,6 +346,14 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         m.setStyle(Style.Builder().fromJson(layer.styleJson())) { loaded -> style = loaded }
     }
 
+    // L/Power (from the Husky701 Dash, or the phone battery below 25 %): dark map, fewer frames.
+    val lowPower by LowPower.on
+    LaunchedEffect(style, lowPower) {
+        val s = style ?: return@LaunchedEffect
+        LowPower.applyToStyle(s, lowPower)
+        LowPower.applyToMap(mapView, map, lowPower)
+    }
+
     // Draw the GPX on top of whichever base layer is showing.
     LaunchedEffect(style, gpx) {
         val s = style ?: return@LaunchedEffect
@@ -1538,6 +1546,7 @@ private fun MapLibreMap.enableLocation(context: Context, style: Style, useGps: B
     )
     lc.isLocationComponentEnabled = true
     lc.renderMode = RenderMode.GPS
+    if (LowPower.on.value) runCatching { lc.setMaxAnimationFps(LowPower.MAX_FPS) }
     lc.cameraMode = CameraMode.TRACKING
 }
 
