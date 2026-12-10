@@ -339,18 +339,23 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     val currentFix = rememberUpdatedState(fix)
     val measuringState = rememberUpdatedState(measuring)
 
-    // (Re)load the style whenever the chosen base layer changes.
-    LaunchedEffect(map, layer) {
+    // (Re)load the style whenever the chosen base layer changes. A vector style (MotoNav Topo) is
+    // also reloaded as a dark copy when L/Power turns on or off; raster ones go dark in place below.
+    val lowPowerNow by LowPower.on
+    val vectorStyle = remember(layer) { LowPower.hasVectorLayers(layer.styleJson()) }
+    val darkStyle = lowPowerNow && vectorStyle
+    LaunchedEffect(map, layer, darkStyle) {
         val m = map ?: return@LaunchedEffect
         style = null
-        m.setStyle(Style.Builder().fromJson(layer.styleJson())) { loaded -> style = loaded }
+        val json = layer.styleJson()
+        m.setStyle(Style.Builder().fromJson(if (darkStyle) LowPower.darkStyleJson(json) else json)) { loaded -> style = loaded }
     }
 
     // L/Power (from the Husky701 Dash, or the phone battery below 25 %): dark map, fewer frames.
-    val lowPower by LowPower.on
+    val lowPower = lowPowerNow
     LaunchedEffect(style, lowPower) {
         val s = style ?: return@LaunchedEffect
-        LowPower.applyToStyle(s, lowPower)
+        LowPower.applyToStyle(s, lowPower, vectorStyle)
         LowPower.applyToMap(mapView, map, lowPower)
     }
 
