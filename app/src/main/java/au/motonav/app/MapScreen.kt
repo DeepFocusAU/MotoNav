@@ -201,6 +201,8 @@ fun MapScreen(
     var showTrackPicker by remember { mutableStateOf(false) }
     // Turn-by-turn route, when one is active. It takes over from the GPX track for following and SIM.
     var activeRoute by remember { mutableStateOf<RouteResult?>(null) }
+    // Bumped by Go: restarts following (a route fit had stopped it) even when already in Nav.
+    var followKick by remember { mutableIntStateOf(0) }
     // The Husky701 Dash follows the same route for its turn-by-turn row (see DashNav).
     LaunchedEffect(activeRoute) { DashNav.send(context, activeRoute) }
     DisposableEffect(Unit) { onDispose { DashNav.send(context, null) } }
@@ -429,6 +431,7 @@ fun MapScreen(
         simRunning = false
         plan = null
         navMode = true
+        followKick++
     }
 
     val mapView = rememberMapViewWithLifecycle()
@@ -523,7 +526,7 @@ fun MapScreen(
     }
 
     // Map mode vs Nav mode, and north-up vs heading-up.
-    LaunchedEffect(navMode, headingUp, style, hasLocation, simMode) {
+    LaunchedEffect(navMode, headingUp, style, hasLocation, simMode, followKick) {
         val m = map ?: return@LaunchedEffect
         val lc = m.locationComponent
         if (!lc.isLocationComponentActivated) {
@@ -541,6 +544,8 @@ fun MapScreen(
             // flat 2D (no tilt) so the road ahead and the turn arrows read at a glance.
             // MapLibre only animates zoom/tilt when entering tracking from NONE, so drop to NONE first.
             lc.cameraMode = CameraMode.NONE
+            // Our padding first: a route fit leaves its own on the camera, which put me near the top.
+            followPadding(mv).let { m.moveCamera(CameraUpdateFactory.paddingTo(it[0], it[1], it[2], it[3])) }
             lc.setCameraMode(followMode(true, headingUp, mv), 750, 16.0, null, 0.0, null)
         } else {
             // Leaving Nav: flat map, back out to a readable topo zoom.
@@ -550,6 +555,7 @@ fun MapScreen(
                     CameraPosition.Builder(cam).tilt(0.0).zoom(z).bearing(0.0).build()), 500)
             } else {
                 lc.cameraMode = CameraMode.NONE
+                followPadding(mv).let { m.moveCamera(CameraUpdateFactory.paddingTo(it[0], it[1], it[2], it[3])) }
                 lc.setCameraMode(followMode(false, headingUp, mv), 500, z, if (headingUp) null else 0.0, 0.0, null)
             }
         }
@@ -573,8 +579,11 @@ fun MapScreen(
         lc.addOnCameraTrackingChangedListener(object : org.maplibre.android.location.OnCameraTrackingChangedListener {
             override fun onCameraTrackingDismissed() {}
             override fun onCameraTrackingChanged(currentMode: Int) {
-                if (currentMode != CameraMode.NONE && System.currentTimeMillis() - lastZoomToMs > 5000)
-                    lc.paddingWhileTracking(padNow.value(movingNow.value), 400)
+                if (currentMode == CameraMode.NONE || System.currentTimeMillis() - lastZoomToMs < 5000) return
+                mapView.postDelayed({
+                    if (lc.isLocationComponentActivated && lc.cameraMode != CameraMode.NONE)
+                        lc.paddingWhileTracking(padNow.value(movingNow.value), 300)
+                }, 900)
             }
         })
     }
@@ -1122,8 +1131,12 @@ fun MapScreen(
                         if (hasLocation || simMode) {
                             map?.locationComponent?.let {
                                 if (it.isLocationComponentActivated) {
-                                    it.cameraMode = followMode(navMode, headingUp, moving)
-                                    it.paddingWhileTracking(followPadding(moving), 400)
+                                    // Our padding first (a track or route fit leaves its own), then follow;
+                                    // Nav also zooms back in to riding zoom.
+                                    it.cameraMode = CameraMode.NONE
+                                    followPadding(moving).let { p -> map?.moveCamera(CameraUpdateFactory.paddingTo(p[0], p[1], p[2], p[3])) }
+                                    it.setCameraMode(followMode(navMode, headingUp, moving), 600,
+                                        if (navMode) 16.0 else null, null, if (navMode) 0.0 else null, null)
                                 }
                             }
                         } else {
