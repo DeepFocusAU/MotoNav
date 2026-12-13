@@ -23,4 +23,12 @@ object DashStrip {
     const val DASH_PKG = "com.husky701.dash"
     const val DASH_ACTION_VISIBLE = "com.husky701.dash.action.STRIP_VISIBLE"
     const val DASH_EXTRA_VISIBLE = "com.husky701.dash.extra.VISIBLE"
+
+    /**
+     * MotoNav asks, each time it comes to the front, whether the strip is still up. A dash with its
+     * strip up answers with [ACTION]; no answer within [QUERY_TIMEOUT_MS] means no strip, so MotoNav
+     * uses the whole screen (for example when it is opened by itself after the dash has closed).
+     */
+    const val DASH_ACTION_QUERY = "com.husky701.dash.action.STRIP_QUERY"
+    const val QUERY_TIMEOUT_MS = 700L
 }

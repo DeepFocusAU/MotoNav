@@ -42,7 +42,13 @@ import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Close
@@ -195,6 +201,8 @@ fun MapScreen(
     var showTrackPicker by remember { mutableStateOf(false) }
     // Turn-by-turn route, when one is active. It takes over from the GPX track for following and SIM.
     var activeRoute by remember { mutableStateOf<RouteResult?>(null) }
+    // Bumped by Go: restarts following (a route fit had stopped it) even when already in Nav.
+    var followKick by remember { mutableIntStateOf(0) }
     // The Husky701 Dash follows the same route for its turn-by-turn row (see DashNav).
     LaunchedEffect(activeRoute) { DashNav.send(context, activeRoute) }
     DisposableEffect(Unit) { onDispose { DashNav.send(context, null) } }
@@ -423,6 +431,7 @@ fun MapScreen(
         simRunning = false
         plan = null
         navMode = true
+        followKick++
     }
 
     val mapView = rememberMapViewWithLifecycle()
@@ -470,16 +479,33 @@ fun MapScreen(
         }
     }
 
+    // Height of the map view in px (it shrinks while the dash strip is showing).
+    var mapH by remember { mutableIntStateOf(0) }
+    // The part of the phone's navigation bar the map runs under (0 above the dash strip).
+    var navInsetPx by remember { mutableIntStateOf(0) }
+    // Where "me" sits when the camera follows: centred left to right and 20% up from the bottom of
+    // the map, moving or stopped (Damien, 2026-12-13), but never behind the bottom row of buttons.
+    // Above the dash strip the nav bar is under the strip, so it takes nothing off the map.
+    @Suppress("UNUSED_PARAMETER")
+    fun followPadding(moving: Boolean): DoubleArray {
+        val d = context.resources.displayMetrics.density.toDouble()
+        val inset = if (dashStrip == false) 0 else navInsetPx
+        val vis = (mapH - inset).toDouble()
+        if (vis <= 0) return doubleArrayOf(0.0, 160.0 * d, 0.0, 120.0 * d)
+        // In SIM the ride card sits where 20% would be, so the test arrow rides just above it.
+        val clear = if (simMode) BUTTON_SIZE.value + 20 + 56 + 24 else BUTTON_SIZE.value + 16 + 24
+        val up = maxOf(0.2 * vis, clear * d)
+        return doubleArrayOf(0.0, maxOf(0.0, vis - 2 * up), 0.0, inset.toDouble())
+    }
+
     // Show the rider's position: real GPS in live mode, simulated fixes in sim mode.
     LaunchedEffect(style, hasLocation, simMode) {
         val m = map
         val s = style
         if (m == null || s == null) return@LaunchedEffect
         // Sit the rider in the lower-middle of the clear map area, above the bottom controls.
-        val density = context.resources.displayMetrics.density
-        m.moveCamera(
-            CameraUpdateFactory.paddingTo(0.0, 160.0 * density, 0.0, (if (simMode) 160.0 else 120.0) * density)
-        )
+        val pad = followPadding(isMoving(fix, simMode, simRunning))
+        m.moveCamera(CameraUpdateFactory.paddingTo(pad[0], pad[1], pad[2], pad[3]))
         // moveCamera cancels a fly-to that's under way (e.g. a GPX opened at start-up): fly again.
         if (System.currentTimeMillis() - lastZoomToMs < 5000) lastZoomData?.let { m.zoomTo(it) }
         if (simMode) {
@@ -500,7 +526,7 @@ fun MapScreen(
     }
 
     // Map mode vs Nav mode, and north-up vs heading-up.
-    LaunchedEffect(navMode, headingUp, style, hasLocation, simMode) {
+    LaunchedEffect(navMode, headingUp, style, hasLocation, simMode, followKick) {
         val m = map ?: return@LaunchedEffect
         val lc = m.locationComponent
         if (!lc.isLocationComponentActivated) {
@@ -510,7 +536,7 @@ fun MapScreen(
         // Leave a fly-to-track alone (an opened GPX), or this would cut its animation short.
         if (!navMode && System.currentTimeMillis() - lastZoomToMs < 5000) return@LaunchedEffect
         val cam = m.cameraPosition
-        val mv = isMoving(fix, simMode)
+        val mv = isMoving(fix, simMode, simRunning)
         // Nav stays flat 2D: a stray two-finger drag can't tilt it.
         m.uiSettings.isTiltGesturesEnabled = !navMode
         if (navMode) {
@@ -518,6 +544,8 @@ fun MapScreen(
             // flat 2D (no tilt) so the road ahead and the turn arrows read at a glance.
             // MapLibre only animates zoom/tilt when entering tracking from NONE, so drop to NONE first.
             lc.cameraMode = CameraMode.NONE
+            // Our padding first: a route fit leaves its own on the camera, which put me near the top.
+            followPadding(mv).let { m.moveCamera(CameraUpdateFactory.paddingTo(it[0], it[1], it[2], it[3])) }
             lc.setCameraMode(followMode(true, headingUp, mv), 750, 16.0, null, 0.0, null)
         } else {
             // Leaving Nav: flat map, back out to a readable topo zoom.
@@ -527,17 +555,43 @@ fun MapScreen(
                     CameraPosition.Builder(cam).tilt(0.0).zoom(z).bearing(0.0).build()), 500)
             } else {
                 lc.cameraMode = CameraMode.NONE
+                followPadding(mv).let { m.moveCamera(CameraUpdateFactory.paddingTo(it[0], it[1], it[2], it[3])) }
                 lc.setCameraMode(followMode(false, headingUp, mv), 500, z, if (headingUp) null else 0.0, 0.0, null)
             }
         }
     }
 
     // Heading-up while standing still uses the phone's compass; once moving, the GPS course.
-    val moving = isMoving(fix, simMode)
+    val moving = isMoving(fix, simMode, simRunning)
     LaunchedEffect(moving, navMode, headingUp) {
         val lc = map?.locationComponent ?: return@LaunchedEffect
         if (!lc.isLocationComponentActivated || !(navMode || headingUp)) return@LaunchedEffect
         if (lc.cameraMode != CameraMode.NONE) lc.cameraMode = followMode(navMode, headingUp, moving)
+    }
+    // Moving: lock me centred, 20% up from the bottom. Map, Nav, north-up and heading-up alike.
+    // Fitting a route or track to the screen (newLatLngBounds) leaves its own padding on the camera,
+    // which put me near the top once Nav started following: put ours back whenever following starts.
+    val padNow = rememberUpdatedState { mv: Boolean -> followPadding(mv) }
+    val movingNow = rememberUpdatedState(isMoving(fix, simMode, simRunning))
+    LaunchedEffect(map, style, hasLocation, simMode) {
+        val lc = map?.locationComponent ?: return@LaunchedEffect
+        if (!lc.isLocationComponentActivated) return@LaunchedEffect
+        lc.addOnCameraTrackingChangedListener(object : org.maplibre.android.location.OnCameraTrackingChangedListener {
+            override fun onCameraTrackingDismissed() {}
+            override fun onCameraTrackingChanged(currentMode: Int) {
+                if (currentMode == CameraMode.NONE || System.currentTimeMillis() - lastZoomToMs < 5000) return
+                mapView.postDelayed({
+                    if (lc.isLocationComponentActivated && lc.cameraMode != CameraMode.NONE)
+                        lc.paddingWhileTracking(padNow.value(movingNow.value), 300)
+                }, 900)
+            }
+        })
+    }
+    LaunchedEffect(moving, mapH, navInsetPx, dashStrip, navMode, activeRoute, style, hasLocation, simMode) {
+        val lc = map?.locationComponent ?: return@LaunchedEffect
+        if (!lc.isLocationComponentActivated || lc.cameraMode == CameraMode.NONE) return@LaunchedEffect
+        if (System.currentTimeMillis() - lastZoomToMs < 5000) return@LaunchedEffect
+        lc.paddingWhileTracking(followPadding(moving), 600)
     }
 
     // Background topo download: a corridor along the visible tracks and the active route.
@@ -686,6 +740,12 @@ fun MapScreen(
         val fabSize = if (maxWidth > 600.dp) 72.dp else 64.dp
         // Short window, e.g. MotoNav in a pop-up above the dash's tacho strip (about 320 x 515 dp).
         val compactHeight = maxHeight < 600.dp
+        val screenWidth = maxWidth  // read here: nested scopes can't see BoxWithConstraints' maxWidth
+        // Dash strip hidden: a round DASH button left of the locator. On a narrow screen with SIM on,
+        // the bottom row is full, so it sits left of Map/Nav instead.
+        val showDash = dashStrip == true
+        val leftRowDp = 12 + (BUTTON_SIZE.value + 8) * (if (simEnabled) 3 else 2) - 8
+        val dashFits = screenWidth.value - leftRowDp - 8 >= 12 + BUTTON_SIZE.value * 2 + 8
         // Height of the bottom-left column (My tracks, plus Settings under it unless the screen is short).
         // Controls under the top bar move down while the turn-by-turn banner is showing.
         val top = 12.dp  // the Nav panel sits beside the compass, so nothing needs to move down
@@ -702,12 +762,10 @@ fun MapScreen(
                             ))
                             .zoom(prefs.getFloat("cam_zoom", 10f).toDouble())
                             .build()
-                        m.uiSettings.isAttributionEnabled = true
+                        // The MapLibre (i) floated mid-map: hide it; a small credit line sits at the very bottom instead.
+                        m.uiSettings.isAttributionEnabled = false
                         m.uiSettings.isLogoEnabled = false
                         m.uiSettings.isCompassEnabled = false  // we draw our own compass, top right
-                        // Keep the attribution (i) clear of the navigation bar, beside the scale bar.
-                        val d = context.resources.displayMetrics.density
-                        m.uiSettings.setAttributionMargins((120 * d).toInt(), 0, 0, (78 * d).toInt() + (BUTTON_SIZE.value * d).toInt())  // right of the scale bar (max ~100 dp)
                         m.addOnMapClickListener { latLng ->
                             if (measuringState.value) {
                                 if (measureA == null) measureA = latLng else if (measureB == null) measureB = latLng
@@ -787,8 +845,10 @@ fun MapScreen(
                     }
                 }
             },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().onSizeChanged { mapH = it.height },
         )
+        Spacer(Modifier.align(Alignment.BottomStart).windowInsetsBottomHeight(WindowInsets.navigationBars)
+            .onSizeChanged { navInsetPx = it.height })
         // Status bar scrim: a soft dark fade behind the phone's time, battery and signal so the
         // white icons read on any map, while the map still runs to the top edge.
         Box(
@@ -814,7 +874,7 @@ fun MapScreen(
             shadowElevation = 1.dp,
             border = FLAT_BORDER,
         ) {
-            Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Route, contentDescription = "My tracks") }
+            Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Route, contentDescription = "My tracks", modifier = Modifier.size(ICON_SIZE)) }
         }
         // Measure, bottom left after My tracks (and SIM when shown).
         if (!cardShowing && !measuring) Surface(
@@ -830,7 +890,7 @@ fun MapScreen(
             shadowElevation = 1.dp,
             border = FLAT_BORDER,
         ) {
-            Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Straighten, contentDescription = "Measure distance") }
+            Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Straighten, contentDescription = "Measure distance", modifier = Modifier.size(ICON_SIZE)) }
         }
         // Search, after Measure.
         if (!cardShowing) Surface(
@@ -846,7 +906,7 @@ fun MapScreen(
             shadowElevation = 1.dp,
             border = FLAT_BORDER,
         ) {
-            Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Search, contentDescription = "Search") }
+            Box(contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Search, contentDescription = "Search", modifier = Modifier.size(ICON_SIZE)) }
         }
         // SIM / LIVE, beside My tracks. Only when the simulator is switched on in Settings.
         if (!cardShowing && simEnabled) Surface(
@@ -871,7 +931,7 @@ fun MapScreen(
             border = FLAT_BORDER,
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Text(if (simMode) "SIM" else "LIVE", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(if (simMode) "SIM" else "LIVE", fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
         }
 
@@ -986,7 +1046,7 @@ fun MapScreen(
         ) {
             // The needle points north. Tap to switch north-up / heading-up.
             RoundButton(onClick = { headingUp = !headingUp }, label = if (headingUp) "Compass, heading up. Tap for north up" else "Compass, north up. Tap for heading up") {
-                CompassNeedle(bearing.toFloat())
+                CompassNeedle(bearing.toFloat(), size = 41.dp)
             }
             // Heading under the compass: your course when moving, otherwise which way the map faces.
             val f = fix
@@ -996,19 +1056,20 @@ fun MapScreen(
                 shape = RoundedCornerShape(10.dp),
                 color = Color.White.copy(alpha = 0.8f),
                 contentColor = Color.Black,
-                modifier = Modifier.width(BUTTON_SIZE),
+                modifier = Modifier.widthIn(min = BUTTON_SIZE),
             ) {
                 Text(
                     "%s %03.0f°".format(compass(hd), hd),
-                    fontSize = 11.sp,
-                    lineHeight = 13.sp,
+                    fontSize = 16.sp,   // 13 sp + 20% (Damien, 2026-12-13)
+                    lineHeight = 19.sp,
                     fontWeight = FontWeight.Bold,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier = Modifier.padding(vertical = 2.dp),
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                 )
             }
-            if (compactHeight) RoundButton(onClick = { showSettings = true }) {
-                Icon(Icons.Rounded.Settings, contentDescription = "Settings")
+            RoundButton(onClick = { showSettings = true }) {
+                Icon(Icons.Rounded.Settings, contentDescription = "Settings", modifier = Modifier.size(ICON_SIZE))
             }
             if (offlineStatus.queued > 0) {
                 Surface(
@@ -1051,34 +1112,55 @@ fun MapScreen(
                     map?.animateCamera(CameraUpdateFactory.zoomBy(dz), 250)
                 }
             }
-            RoundButton(onClick = { zoom(1.0) }, label = "Zoom in") { Icon(Icons.Rounded.Add, contentDescription = null) }
-            RoundButton(onClick = { zoom(-1.0) }, label = "Zoom out") { Icon(Icons.Rounded.Remove, contentDescription = null) }
+            RoundButton(onClick = { zoom(1.0) }, label = "Zoom in") { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(ICON_SIZE)) }
+            RoundButton(onClick = { zoom(-1.0) }, label = "Zoom out") { Icon(Icons.Rounded.Remove, contentDescription = null, modifier = Modifier.size(ICON_SIZE)) }
             val modeButton: @Composable () -> Unit = {
                 RoundButton(
                     onClick = { navMode = !navMode },
                     color = if (navMode) Color(0xFF1565C0) else MaterialTheme.colorScheme.surface,
                     contentColor = if (navMode) Color.White else MaterialTheme.colorScheme.onSurface,
                     label = if (navMode) "Turn-by-turn view. Tap for map view" else "Map view. Tap for turn-by-turn view",
-                ) { Icon(if (navMode) Icons.Rounded.Navigation else Icons.Rounded.Map, contentDescription = null) }
+                ) { Icon(if (navMode) Icons.Rounded.Navigation else Icons.Rounded.Map, contentDescription = null, modifier = Modifier.size(ICON_SIZE)) }
             }
             val gearButton: @Composable () -> Unit = {
-                RoundButton(onClick = { showSettings = true }) { Icon(Icons.Rounded.Settings, contentDescription = "Settings") }
+                RoundButton(onClick = { showSettings = true }) { Icon(Icons.Rounded.Settings, contentDescription = "Settings", modifier = Modifier.size(ICON_SIZE)) }
             }
             val locButton: @Composable () -> Unit = {
                 RoundButton(
                     onClick = {
                         if (hasLocation || simMode) {
                             map?.locationComponent?.let {
-                                if (it.isLocationComponentActivated) it.cameraMode = followMode(navMode, headingUp)
+                                if (it.isLocationComponentActivated) {
+                                    // Our padding first (a track or route fit leaves its own), then follow;
+                                    // Nav also zooms back in to riding zoom.
+                                    it.cameraMode = CameraMode.NONE
+                                    followPadding(moving).let { p -> map?.moveCamera(CameraUpdateFactory.paddingTo(p[0], p[1], p[2], p[3])) }
+                                    it.setCameraMode(followMode(navMode, headingUp, moving), 600,
+                                        if (navMode) 16.0 else null, null, if (navMode) 0.0 else null, null)
+                                }
                             }
                         } else {
                             permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION))
                         }
                     },
-                ) { Icon(Icons.Rounded.MyLocation, contentDescription = "Centre on my location") }
+                ) { Icon(Icons.Rounded.MyLocation, contentDescription = "Centre on my location", modifier = Modifier.size(ICON_SIZE)) }
             }
-            modeButton()
-            locButton()
+            val dashButton: @Composable () -> Unit = {
+                RoundButton(
+                    onClick = { onDashStrip(true) },
+                    color = Color(0xFF101418),
+                    contentColor = Color.White,
+                    label = "Show the dash strip",
+                ) { Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(ICON_SIZE)) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (showDash && !dashFits) dashButton()
+                modeButton()
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (showDash && dashFits) dashButton()
+                locButton()
+            }
         }
 
         if (showOffline) {
@@ -1158,7 +1240,7 @@ fun MapScreen(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .navigationBarsPadding()
-                    .padding(start = 12.dp, end = 12.dp + BUTTON_SIZE + 8.dp, bottom = BUTTON_SIZE + 80.dp),
+                    .padding(start = 12.dp, end = 12.dp + (BUTTON_SIZE + 8.dp) * (if (showDash && !dashFits) 2 else 1), bottom = BUTTON_SIZE + 80.dp),
                 shape = RoundedCornerShape(28.dp),
                 shadowElevation = 4.dp,
                 color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -1207,7 +1289,7 @@ fun MapScreen(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .navigationBarsPadding()
-                    .padding(start = 12.dp, end = 12.dp + BUTTON_SIZE + 8.dp, bottom = BUTTON_SIZE + 20.dp)
+                    .padding(start = 12.dp, end = 12.dp + (BUTTON_SIZE + 8.dp) * (if (showDash && !dashFits) 2 else 1), bottom = BUTTON_SIZE + 20.dp)
                     .fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp),
                 color = Color.White.copy(alpha = 0.85f),
@@ -1392,33 +1474,22 @@ fun MapScreen(
             ) { Text(msg, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium) }
         }
 
-        // Husky701 dash strip: a small tab at the bottom edge hides the strip so MotoNav has the whole
-        // screen, and the same tab (chevron up) brings it back. Only when the dash supports it.
-        // Right of centre, clear of the bottom-left buttons (My tracks, Measure, Search, SIM).
-        if (dashStrip != null && !cardShowing) {
-            val hidden = dashStrip
-            Surface(
-                onClick = { onDashStrip(hidden) },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .offset(x = if (simEnabled) 92.dp else 60.dp)
-                    .semantics { contentDescription = if (hidden) "Show the dash strip" else "Hide the dash strip for a full-screen map" },
-                shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
-                color = Color(0xE0101418),
-                contentColor = Color.White,
-                shadowElevation = 3.dp,
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ChevronGlyph(Color.White, up = hidden)
-                    Spacer(Modifier.width(4.dp))
-                    Text("DASH", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
+        // Map credits: one small line at the very bottom, under the buttons (tap for the full text).
+        if (!cardShowing) Text(
+            layer.attribution,
+            fontSize = 8.sp,
+            lineHeight = 9.sp,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            color = Color(0xAA000000),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 2.dp)
+                .background(Color(0x66FFFFFF), RoundedCornerShape(4.dp))
+                .clickable { notify(layer.attribution) }
+                .padding(horizontal = 4.dp),
+        )
 
         // Scale bar, bottom left above My tracks (the SIM progress strip takes its place while simulating).
         if (metersPerPixel > 0 && pl == null && plan == null && !(activeRoute != null && !navMode) && !(simMode && simulator != null)) {
@@ -1789,8 +1860,8 @@ private fun followMode(navMode: Boolean, headingUp: Boolean, moving: Boolean = t
 }
 
 /** Simulated fixes always count as moving; real GPS needs a course and some speed. */
-private fun isMoving(fix: Location?, simMode: Boolean): Boolean =
-    simMode || (fix != null && fix.hasBearing() && fix.speed > 2f)
+private fun isMoving(fix: Location?, simMode: Boolean, simRunning: Boolean): Boolean =
+    if (simMode) simRunning else (fix != null && fix.hasBearing() && fix.speed > 2f)
 
 private fun Context.hasLocationPermission(): Boolean =
     ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
@@ -1826,7 +1897,8 @@ private const val SIM_MAX_KMH = 2000
 
 /** One size for every round map button, so the left and right sides line up. */
 private const val CORRIDOR_LABEL = "5 km around your route"
-private val BUTTON_SIZE = 52.dp
+private val BUTTON_SIZE = 62.dp  // 52 dp + 20% (Damien, 2026-12-13)
+private val ICON_SIZE = 29.dp  // icons inside the round buttons, 24 dp + 20%
 /** Flat look: a hairline edge instead of a heavy shadow keeps white buttons visible on busy maps. */
 private val FLAT_BORDER = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0x33000000))
 
