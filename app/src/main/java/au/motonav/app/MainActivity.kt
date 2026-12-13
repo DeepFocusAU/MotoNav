@@ -39,6 +39,9 @@ class MainActivity : ComponentActivity() {
     private val dashStripReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = readDashStrip(intent)
     }
+    private val dashNavReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = DashNav.resend(context)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,6 +57,7 @@ class MainActivity : ComponentActivity() {
         inPopup.value = isInMultiWindowMode
         readDashStrip(intent)
         ContextCompat.registerReceiver(this, dashStripReceiver, IntentFilter(DashStrip.ACTION), ContextCompat.RECEIVER_EXPORTED)
+        ContextCompat.registerReceiver(this, dashNavReceiver, IntentFilter(DashNav.ACTION_REQUEST), ContextCompat.RECEIVER_EXPORTED)
         // Under the dash strip MotoNav is the bike's map: Back with nothing open stays on the map
         // instead of closing it. Added first, so the map's own Back handlers (tools, cards) win.
         onBackPressedDispatcher.addCallback(this, dashBack)
@@ -78,6 +82,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(dashStripReceiver) }
+        runCatching { unregisterReceiver(dashNavReceiver) }
         super.onDestroy()
     }
 
