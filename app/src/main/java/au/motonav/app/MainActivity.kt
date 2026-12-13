@@ -43,8 +43,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private val dashStripReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = readDashStrip(intent)
+        override fun onReceive(context: Context, intent: Intent) {
+            handler.removeCallbacks(noDashStrip)
+            readDashStrip(intent)
+        }
     }
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    /** The dash didn't answer: its strip is gone, so the map takes the whole screen. */
+    private val noDashStrip = Runnable { clearDashStrip() }
     private val lowPowerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = LowPower.readDash(intent)
     }
@@ -68,7 +74,10 @@ class MainActivity : ComponentActivity() {
         )
         incomingGpx.value = intent.gpxUri()
         inPopup.value = isInMultiWindowMode
-        readDashStrip(intent)
+        // Reopened from Recents (or recreated), the intent is the old one from the dash: its strip
+        // may be long gone. Start full screen; the query in onResume brings the strip back if it is up.
+        val fromHistory = (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        if (savedInstanceState == null && !fromHistory) readDashStrip(intent)
         ContextCompat.registerReceiver(this, dashStripReceiver, IntentFilter(DashStrip.ACTION), ContextCompat.RECEIVER_EXPORTED)
         // L/Power: the dash's setting, else the phone battery (the sticky broadcast answers at once)
         LowPower.readDash(intent)
@@ -108,6 +117,19 @@ class MainActivity : ComponentActivity() {
         LowPower.readDash(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Is the dash's strip still over us? Opened by itself, MotoNav must not keep a stale gap.
+        runCatching { sendBroadcast(Intent(DashStrip.DASH_ACTION_QUERY).setPackage(DashStrip.DASH_PKG)) }
+        handler.removeCallbacks(noDashStrip)
+        if (dashStripPx.intValue > 0) handler.postDelayed(noDashStrip, DashStrip.QUERY_TIMEOUT_MS)
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(noDashStrip)
+        super.onPause()
+    }
+
     override fun onDestroy() {
         runCatching { unregisterReceiver(dashStripReceiver) }
         runCatching { unregisterReceiver(lowPowerReceiver) }
@@ -133,6 +155,14 @@ class MainActivity : ComponentActivity() {
         dashCanHide.value = intent.hasExtra(DashStrip.EXTRA_HIDDEN)
         dashHidden.value = dashStripPx.intValue > 0 && intent.getBooleanExtra(DashStrip.EXTRA_HIDDEN, false)
         dashBack.isEnabled = dashStripPx.intValue > 0
+        applySystemBars()
+    }
+
+    private fun clearDashStrip() {
+        dashStripPx.intValue = 0
+        dashCanHide.value = false
+        dashHidden.value = false
+        dashBack.isEnabled = false
         applySystemBars()
     }
 
