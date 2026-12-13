@@ -46,6 +46,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Straighten
@@ -479,16 +480,17 @@ fun MapScreen(
     var mapH by remember { mutableIntStateOf(0) }
     // The part of the phone's navigation bar the map runs under (0 above the dash strip).
     var navInsetPx by remember { mutableIntStateOf(0) }
-    // Where "me" sits when the camera follows: while moving, centred left to right and 20% up from
-    // the bottom of the map (Damien, 2026-12-13). Standing still: the lower middle, above the buttons.
+    // Where "me" sits when the camera follows: centred left to right and 20% up from the bottom of
+    // the map, moving or stopped (Damien, 2026-12-13), but never behind the bottom row of buttons.
+    // Above the dash strip the nav bar is under the strip, so it takes nothing off the map.
+    @Suppress("UNUSED_PARAMETER")
     fun followPadding(moving: Boolean): DoubleArray {
         val d = context.resources.displayMetrics.density.toDouble()
-        val vis = (mapH - navInsetPx).toDouble()
-        // Never behind the bottom buttons (or the SIM ride card): at least clear of them.
-        val minUp = (if (simMode) BUTTON_SIZE.value + 20 + 56 + 24 else BUTTON_SIZE.value + 16 + 24) * d
-        val up = maxOf(0.2 * vis, minUp)
-        return if (moving && vis > 0) doubleArrayOf(0.0, maxOf(0.0, vis - 2 * up), 0.0, navInsetPx.toDouble())
-        else doubleArrayOf(0.0, 160.0 * d, 0.0, (if (simMode) 160.0 else 120.0) * d)
+        val inset = if (dashStrip == false) 0 else navInsetPx
+        val vis = (mapH - inset).toDouble()
+        if (vis <= 0) return doubleArrayOf(0.0, 160.0 * d, 0.0, 120.0 * d)
+        val up = maxOf(0.2 * vis, (BUTTON_SIZE.value + 16 + 24) * d)
+        return doubleArrayOf(0.0, maxOf(0.0, vis - 2 * up), 0.0, inset.toDouble())
     }
 
     // Show the rider's position: real GPS in live mode, simulated fixes in sim mode.
@@ -559,7 +561,7 @@ fun MapScreen(
         if (lc.cameraMode != CameraMode.NONE) lc.cameraMode = followMode(navMode, headingUp, moving)
     }
     // Moving: lock me centred, 20% up from the bottom. Map, Nav, north-up and heading-up alike.
-    LaunchedEffect(moving, mapH, navInsetPx, style, hasLocation, simMode) {
+    LaunchedEffect(moving, mapH, navInsetPx, dashStrip, style, hasLocation, simMode) {
         val lc = map?.locationComponent ?: return@LaunchedEffect
         if (!lc.isLocationComponentActivated || lc.cameraMode == CameraMode.NONE) return@LaunchedEffect
         if (System.currentTimeMillis() - lastZoomToMs < 5000) return@LaunchedEffect
@@ -1028,15 +1030,16 @@ fun MapScreen(
                 shape = RoundedCornerShape(10.dp),
                 color = Color.White.copy(alpha = 0.8f),
                 contentColor = Color.Black,
-                modifier = Modifier.width(BUTTON_SIZE),
+                modifier = Modifier.widthIn(min = BUTTON_SIZE),
             ) {
                 Text(
                     "%s %03.0f°".format(compass(hd), hd),
-                    fontSize = 13.sp,
-                    lineHeight = 16.sp,
+                    fontSize = 16.sp,   // 13 sp + 20% (Damien, 2026-12-13)
+                    lineHeight = 19.sp,
                     fontWeight = FontWeight.Bold,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    modifier = Modifier.padding(vertical = 2.dp),
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                 )
             }
             RoundButton(onClick = { showSettings = true }) {
