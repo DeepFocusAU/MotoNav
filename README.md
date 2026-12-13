@@ -1,34 +1,47 @@
 # MotoNav
 
-Open source, offline-first navigation for adventure motorcycle riders in New South Wales and Victoria, Australia. Topo maps, track recording, GPX, and offline turn-by-turn on tar, gravel and trail routing profiles.
+Open source, offline-first navigation for adventure motorcycle riders in Australia. Topo maps, GPX tracks, track recording, place search and offline motorcycle turn-by-turn, built to be the map for the [Husky701 Dash](https://github.com/DeepFocusAU/husky701-dash).
 
-Status: **week 1 spike**. Primary target is a Samsung Galaxy Note 10 in portrait; the layout adapts to other phones.
+Status: **in daily testing** (0.13.x) on a Samsung Galaxy Note 10 (320 x 676 dp at large display zoom) and a Galaxy S23 FE. Plan: [docs/PLAN.md](docs/PLAN.md).
 
-Plan: see [docs/PLAN.md](docs/PLAN.md).
+## Features
 
-## What the spike does now
+**Map**
+- Base layers: MotoNav Topo (own vector style with hillshade and contours), OSM Topo (OpenTopoMap, the default), Geoscience Australia topo, NSW, QLD and Tasmanian topo, and OpenStreetMap.
+- Offline: every tile you view is kept, topo layers that allow it download around you and along your route or followed track (5 km either side), and you can download an area. Works with no signal.
+- Clean main screen with flat round buttons (62 dp): compass with heading readout and settings at top right; zoom, Map/Nav and my-location stacked bottom right; My tracks, search and measure bottom left. Map credits sit in one small line at the bottom.
+- Following you, your position sits centred and 20% up from the bottom of the map, so you see more road ahead. North-up or heading-up.
+- Dark map and 15 fps cap in low-power mode.
 
-- Full-screen MapLibre map, portrait, screen kept on.
-- Layer switcher: NSW topo (NSW Spatial Services), OpenTopoMap (covers Vic for now), OSM.
-- Shows your GPS position with a large "centre on me" button.
+**Tracks and routes**
+- Import GPX from Files, Gmail, Drive or a browser (duplicates are detected); show or hide, rename, delete and follow tracks; record your own.
+- Place search (Photon, Australia; only the search text is sent), a place card with Go, route options and stops.
+- Offline routing with Valhalla (motorcycle costing) and turn-by-turn in Nav mode, with optional voice prompts and off-route distance.
+- Waypoints and a measure tool.
+- Simulator: SIM/LIVE toggle rides a GPX track at speed, with ride and map download progress.
 
-These layers are online tile services for testing only. Offline map packs come next.
+**With the Husky701 Dash**
+- MotoNav runs full screen above the dash's tacho strip and keeps its buttons clear of it. It also works fully on its own.
+- Swipe down on the strip to hide it; the round **DASH** button (speedometer, left of my-location) brings it back.
+- Sends the next turn to the dash's Main page, and follows the dash's low-power mode.
 
 ## Install on your phone
 
-1. Open the latest run under **Actions → Android build** in this repo.
-2. Download the `motonav-debug-apk` artifact and unzip it.
-3. Copy the `.apk` to the phone and open it (allow "Install unknown apps" for your file manager).
+CI artifact storage is full, so build locally for now: `./gradlew assembleDebug`, then `adb install -r app/build/outputs/apk/debug/app-debug.apk`. Offline routing needs the Valhalla `tiles.tar` for Australia on the phone.
 
 ## Build locally
 
-Android Studio (Ladybug or newer) or `./gradlew assembleDebug` with JDK 17 and the Android SDK (API 35).
+Android Studio (Ladybug or newer) or `./gradlew assembleDebug` with JDK 17 and the Android SDK (API 35). minSdk 26.
 
 ## Data attribution
 
-- © State of New South Wales (Spatial Services)
-- © OpenStreetMap contributors
+- © Commonwealth of Australia (Geoscience Australia), CC BY 4.0
+- © State of New South Wales (Spatial Services), CC BY 4.0
+- © State of Queensland, CC BY 4.0
+- © State of Tasmania (theLIST)
+- © OpenStreetMap contributors (ODbL)
 - © OpenTopoMap (CC-BY-SA)
+- Place search: [Photon](https://photon.komoot.io) by komoot; routing: [Valhalla](https://github.com/valhalla/valhalla)
 
 ### MotoNav Topo (vector map)
 
