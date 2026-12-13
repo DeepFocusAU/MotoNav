@@ -32,7 +32,7 @@ class MainActivity : ComponentActivity() {
     /** A GPX file handed to us by another app ("Open with" / "Share"). */
     private val incomingGpx = mutableStateOf<Uri?>(null)
 
-    /** Height in px of the Husky701 Dash's tacho strip over the bottom of the screen (0 = none). */
+    /** Height in px of the MotoDash's tacho strip over the bottom of the screen (0 = none). */
     private val dashStripPx = mutableIntStateOf(0)
     /** The dash supports hiding its strip (it sends [DashStrip.EXTRA_HIDDEN]), and whether it is hidden now. */
     private val dashCanHide = mutableStateOf(false)
@@ -166,7 +166,7 @@ class MainActivity : ComponentActivity() {
         applySystemBars()
     }
 
-    /** Asks the Husky701 dash to hide or show its tacho strip. It answers with the new state. */
+    /** Asks the MotoDash to hide or show its tacho strip. It answers with the new state. */
     private fun askDashStrip(visible: Boolean) {
         runCatching {
             sendBroadcast(Intent(DashStrip.DASH_ACTION_VISIBLE).setPackage(DashStrip.DASH_PKG)

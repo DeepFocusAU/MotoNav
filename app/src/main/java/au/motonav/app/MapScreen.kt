@@ -137,7 +137,7 @@ data class PlaceInfo(val name: String, val desc: String, val lat: Double, val lo
 fun MapScreen(
     incomingGpx: Uri? = null,
     onIncomingHandled: () -> Unit = {},
-    /** Under the Husky701 dash strip: false = strip showing, true = hidden by the rider, null = no hideable strip. */
+    /** Under the MotoDash strip: false = strip showing, true = hidden by the rider, null = no hideable strip. */
     dashStrip: Boolean? = null,
     onDashStrip: (visible: Boolean) -> Unit = {},
 ) {
@@ -203,7 +203,7 @@ fun MapScreen(
     var activeRoute by remember { mutableStateOf<RouteResult?>(null) }
     // Bumped by Go: restarts following (a route fit had stopped it) even when already in Nav.
     var followKick by remember { mutableIntStateOf(0) }
-    // The Husky701 Dash follows the same route for its turn-by-turn row (see DashNav).
+    // The MotoDash follows the same route for its turn-by-turn row (see DashNav).
     LaunchedEffect(activeRoute) { DashNav.send(context, activeRoute) }
     DisposableEffect(Unit) { onDispose { DashNav.send(context, null) } }
     var routeProfile by remember { mutableStateOf(RouteProfile.GRAVEL) }
@@ -453,7 +453,7 @@ fun MapScreen(
         m.setStyle(Style.Builder().fromJson(if (darkStyle) LowPower.darkStyleJson(json) else json)) { loaded -> style = loaded }
     }
 
-    // L/Power (from the Husky701 Dash, or the phone battery below 25 %): dark map, fewer frames.
+    // L/Power (from the MotoDash, or the phone battery below 25 %): dark map, fewer frames.
     val lowPower = lowPowerNow
     LaunchedEffect(style, lowPower) {
         val s = style ?: return@LaunchedEffect

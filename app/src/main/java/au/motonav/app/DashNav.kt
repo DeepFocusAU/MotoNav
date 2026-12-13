@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.Intent
 
 /**
- * Turn-by-turn for the Husky701 Dash (github.com/DeepFocusAU/husky701-dash), shown in the row
+ * Turn-by-turn for the MotoDash (github.com/DeepFocusAU/husky701-dash), shown in the row
  * under its speed.
  *
  * MotoNav sends the whole route once, whenever one starts, is rerouted or ends, and the dash

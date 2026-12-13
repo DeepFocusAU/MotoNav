@@ -1,6 +1,6 @@
 # MotoNav
 
-Open source, offline-first navigation for adventure motorcycle riders in Australia. Topo maps, GPX tracks, track recording, place search and offline motorcycle turn-by-turn, built to be the map for the [Husky701 Dash](https://github.com/DeepFocusAU/husky701-dash).
+Open source, offline-first navigation for adventure motorcycle riders in Australia. Topo maps, GPX tracks, track recording, place search and offline motorcycle turn-by-turn, and the partner app to **[MotoDash](https://github.com/DeepFocusAU/husky701-dash)**, the open-source bike dash. Together they turn one Android phone into the bike's map and its dash; each also works on its own.
 
 Status: **in daily testing** (0.13.x) on a Samsung Galaxy Note 10 (320 x 676 dp at large display zoom) and a Galaxy S23 FE. Plan: [docs/PLAN.md](docs/PLAN.md).
 
@@ -20,7 +20,7 @@ Status: **in daily testing** (0.13.x) on a Samsung Galaxy Note 10 (320 x 676 dp 
 - Waypoints and a measure tool.
 - Simulator: SIM/LIVE toggle rides a GPX track at speed, with ride and map download progress.
 
-**With the Husky701 Dash**
+**With MotoDash (partner app)**
 - MotoNav runs full screen above the dash's tacho strip and keeps its buttons clear of it. It also works fully on its own.
 - Swipe down on the strip to hide it; the round **DASH** button (speedometer, left of my-location) brings it back.
 - Sends the next turn to the dash's Main page, and follows the dash's low-power mode.

@@ -1,7 +1,7 @@
 package au.motonav.app
 
 /**
- * The Husky701 Dash (github.com/DeepFocusAU/husky701-dash) can run MotoNav full screen with its
+ * The MotoDash (github.com/DeepFocusAU/husky701-dash) can run MotoNav full screen with its
  * tacho strip floating over the bottom of the screen. It tells MotoNav how tall the strip is, so
  * MotoNav keeps its own controls above it and uses the rest of the screen, status bar area included.
  *
