@@ -429,11 +429,24 @@ fun MapScreen(
     val searchPinsState = rememberUpdatedState(searchPins)
     val planState = rememberUpdatedState(plan)
 
-    // (Re)load the style whenever the chosen base layer changes.
-    LaunchedEffect(map, layer) {
+    // (Re)load the style whenever the chosen base layer changes. A vector style (MotoNav Topo) is
+    // also reloaded as a dark copy when L/Power turns on or off; raster ones go dark in place below.
+    val lowPowerNow by LowPower.on
+    val vectorStyle = remember(layer) { LowPower.hasVectorLayers(layer.styleJson()) }
+    val darkStyle = lowPowerNow && vectorStyle
+    LaunchedEffect(map, layer, darkStyle) {
         val m = map ?: return@LaunchedEffect
         style = null
-        m.setStyle(Style.Builder().fromJson(layer.styleJson())) { loaded -> style = loaded }
+        val json = layer.styleJson()
+        m.setStyle(Style.Builder().fromJson(if (darkStyle) LowPower.darkStyleJson(json) else json)) { loaded -> style = loaded }
+    }
+
+    // L/Power (from the Husky701 Dash, or the phone battery below 25 %): dark map, fewer frames.
+    val lowPower = lowPowerNow
+    LaunchedEffect(style, lowPower) {
+        val s = style ?: return@LaunchedEffect
+        LowPower.applyToStyle(s, lowPower, vectorStyle)
+        LowPower.applyToMap(mapView, map, lowPower)
     }
 
     // Draw the GPX on top of whichever base layer is showing.
@@ -1761,6 +1774,7 @@ private fun MapLibreMap.enableLocation(context: Context, style: Style, useGps: B
     )
     lc.isLocationComponentEnabled = true
     lc.renderMode = RenderMode.GPS
+    if (LowPower.on.value) runCatching { lc.setMaxAnimationFps(LowPower.MAX_FPS) }
     lc.cameraMode = CameraMode.TRACKING
 }
 

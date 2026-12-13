@@ -45,6 +45,12 @@ class MainActivity : ComponentActivity() {
     private val dashStripReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = readDashStrip(intent)
     }
+    private val lowPowerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = LowPower.readDash(intent)
+    }
+    private val batteryReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = LowPower.readBattery(intent)
+    }
 
     @OptIn(ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -61,6 +67,11 @@ class MainActivity : ComponentActivity() {
         inPopup.value = isInMultiWindowMode
         readDashStrip(intent)
         ContextCompat.registerReceiver(this, dashStripReceiver, IntentFilter(DashStrip.ACTION), ContextCompat.RECEIVER_EXPORTED)
+        // L/Power: the dash's setting, else the phone battery (the sticky broadcast answers at once)
+        LowPower.readDash(intent)
+        ContextCompat.registerReceiver(this, lowPowerReceiver, IntentFilter(LowPower.ACTION), ContextCompat.RECEIVER_EXPORTED)
+        LowPower.readBattery(ContextCompat.registerReceiver(this, batteryReceiver,
+            IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED))
         // Under the dash strip MotoNav is the bike's map: Back with nothing open stays on the map
         // instead of closing it. Added first, so the map's own Back handlers (tools, cards) win.
         onBackPressedDispatcher.addCallback(this, dashBack)
@@ -90,10 +101,13 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         intent.gpxUri()?.let { incomingGpx.value = it }
         readDashStrip(intent)
+        LowPower.readDash(intent)
     }
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(dashStripReceiver) }
+        runCatching { unregisterReceiver(lowPowerReceiver) }
+        runCatching { unregisterReceiver(batteryReceiver) }
         super.onDestroy()
     }
 
