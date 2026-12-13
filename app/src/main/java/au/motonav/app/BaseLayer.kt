@@ -18,6 +18,18 @@ enum class BaseLayer(
     /** Below this zoom the layer isn't drawn (state topo turns to speckle when zoomed far out). */
     val minZoom: Int = 0,
 ) {
+    VECTOR_TOPO(
+        label = "MotoNav Topo",
+        // Not used to fetch tiles (the vector style in VectorTopo.kt has its own sources); kept so
+        // TileStore's URL matching has a pattern that never matches a raster request.
+        tileUrl = "https://tiles.openfreemap.org/planet/{z}/{x}/{y}.pbf",
+        maxZoom = 14,
+        attribution = "© OpenStreetMap contributors · OpenMapTiles · OpenFreeMap · Terrain Tiles",
+        // Not yet: area and route downloads save the raster topo instead. Viewed ground is kept.
+        bulkOk = false,
+        bounds = doubleArrayOf(-180.0, -85.0, 180.0, 85.0),
+        note = "Modern topo: dirt roads, 4WD tracks, fuel, hillshade, contours. Kept as you view it.",
+    ),
     AUS_TOPO(
         label = "Australia Topo (Geoscience Australia)",
         tileUrl = "https://services.ga.gov.au/gis/rest/services/Topographic_Base_Map/MapServer/tile/{z}/{y}/{x}",
@@ -122,6 +134,7 @@ enum class BaseLayer(
 
     /** A minimal MapLibre style: this layer as a raster source, over the national topo where needed. */
     fun styleJson(): String {
+        if (this == VECTOR_TOPO) return VectorTopo.styleJson()
         val fb = fallback
         val sources = buildString {
             append("\"base\": ${source(this@BaseLayer)}")

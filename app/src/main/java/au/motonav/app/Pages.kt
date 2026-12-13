@@ -10,6 +10,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -77,7 +89,8 @@ fun FullScreenPage(
 ) {
     BackHandler(onBack = onClose)
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(Modifier.navigationBarsPadding()) {
+        // imePadding: with the keyboard up the page ends at its top edge, so lists still scroll to the end.
+        Column(Modifier.navigationBarsPadding().imePadding()) {
             // Dark band behind the phone's status icons (they are white throughout the app).
             Spacer(
                 Modifier.fillMaxWidth()
@@ -500,72 +513,6 @@ private fun Section(title: String) {
         fontWeight = FontWeight.Bold,
         modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp),
     )
-}
-
-/** Search for places: your own waypoints and tracks, plus the online map index when connected. */
-@Composable
-fun SearchPage(
-    items: List<LibraryItem>,
-    here: GpxPoint?,
-    online: Boolean,
-    onPick: (SearchResult) -> Unit,
-    onClose: () -> Unit,
-) {
-    var query by remember { mutableStateOf("") }
-    var remote by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    val local = remember(query, items) { PlaceSearch.local(query, items) }
-    androidx.compose.runtime.LaunchedEffect(query, online) {
-        remote = emptyList(); error = null
-        if (!online || query.trim().length < 3) return@LaunchedEffect
-        kotlinx.coroutines.delay(450)  // wait for typing to pause
-        busy = true
-        runCatching { PlaceSearch.remote(query) }
-            .onSuccess { remote = it }
-            .onFailure { error = "Online search failed: ${it.message}" }
-        busy = false
-    }
-    FullScreenPage(title = "Search", onClose = onClose) {
-        Column {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                singleLine = true,
-                placeholder = { Text("Town, campsite, road, waypoint…") },
-                modifier = Modifier.fillMaxWidth().padding(12.dp),
-            )
-            Text(
-                when {
-                    !online -> "Offline: searching your own waypoints and tracks only."
-                    busy -> "Searching…"
-                    error != null -> error!!
-                    else -> "Searches your waypoints and tracks, and OpenStreetMap places across Australia."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-            LazyColumn {
-                items(local + remote) { r ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { onPick(r) }.padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Rounded.Place, contentDescription = null,
-                            tint = if (r.source == "Mine") Color(0xFFF9A825) else MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(r.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
-                            val away = here?.let { " · " + formatKm(TrackSimulator.distanceM(it, GpxPoint(r.lat, r.lon))) } ?: ""
-                            Text(r.detail + away, style = MaterialTheme.typography.bodySmall, maxLines = 2)
-                        }
-                    }
-                    HorizontalDivider()
-                }
-            }
-        }
-    }
 }
 
 private fun plural(n: Int, word: String) = "%,d %s%s".format(n, word, if (n == 1) "" else "s")

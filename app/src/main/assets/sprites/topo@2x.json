@@ -1,0 +1,90 @@
+{
+ "fuel": {
+  "x": 0,
+  "y": 0,
+  "width": 48,
+  "height": 48,
+  "pixelRatio": 2
+ },
+ "camp": {
+  "x": 52,
+  "y": 0,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "hut": {
+  "x": 96,
+  "y": 0,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "water": {
+  "x": 140,
+  "y": 0,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "toilet": {
+  "x": 184,
+  "y": 0,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "picnic": {
+  "x": 228,
+  "y": 0,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "viewpoint": {
+  "x": 272,
+  "y": 0,
+  "width": 40,
+  "height": 40,
+  "pixelRatio": 2
+ },
+ "peak": {
+  "x": 316,
+  "y": 0,
+  "width": 28,
+  "height": 24,
+  "pixelRatio": 2
+ },
+ "dot": {
+  "x": 348,
+  "y": 0,
+  "width": 20,
+  "height": 20,
+  "pixelRatio": 2
+ },
+ "shield": {
+  "x": 372,
+  "y": 0,
+  "width": 40,
+  "height": 32,
+  "pixelRatio": 2,
+  "stretchX": [
+   [
+    8,
+    32
+   ]
+  ],
+  "stretchY": [
+   [
+    8,
+    24
+   ]
+  ],
+  "content": [
+   6,
+   6,
+   34,
+   26
+  ]
+ }
+}
