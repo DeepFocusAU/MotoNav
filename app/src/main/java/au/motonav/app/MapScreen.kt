@@ -195,6 +195,9 @@ fun MapScreen(
     var showTrackPicker by remember { mutableStateOf(false) }
     // Turn-by-turn route, when one is active. It takes over from the GPX track for following and SIM.
     var activeRoute by remember { mutableStateOf<RouteResult?>(null) }
+    // The Husky701 Dash follows the same route for its turn-by-turn row (see DashNav).
+    LaunchedEffect(activeRoute) { DashNav.send(context, activeRoute) }
+    DisposableEffect(Unit) { onDispose { DashNav.send(context, null) } }
     var routeProfile by remember { mutableStateOf(RouteProfile.GRAVEL) }
     var routing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()

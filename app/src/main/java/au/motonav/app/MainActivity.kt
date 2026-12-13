@@ -51,6 +51,9 @@ class MainActivity : ComponentActivity() {
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = LowPower.readBattery(intent)
     }
+    private val dashNavReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = DashNav.resend(context)
+    }
 
     @OptIn(ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -72,6 +75,7 @@ class MainActivity : ComponentActivity() {
         ContextCompat.registerReceiver(this, lowPowerReceiver, IntentFilter(LowPower.ACTION), ContextCompat.RECEIVER_EXPORTED)
         LowPower.readBattery(ContextCompat.registerReceiver(this, batteryReceiver,
             IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED))
+        ContextCompat.registerReceiver(this, dashNavReceiver, IntentFilter(DashNav.ACTION_REQUEST), ContextCompat.RECEIVER_EXPORTED)
         // Under the dash strip MotoNav is the bike's map: Back with nothing open stays on the map
         // instead of closing it. Added first, so the map's own Back handlers (tools, cards) win.
         onBackPressedDispatcher.addCallback(this, dashBack)
@@ -108,6 +112,7 @@ class MainActivity : ComponentActivity() {
         runCatching { unregisterReceiver(dashStripReceiver) }
         runCatching { unregisterReceiver(lowPowerReceiver) }
         runCatching { unregisterReceiver(batteryReceiver) }
+        runCatching { unregisterReceiver(dashNavReceiver) }
         super.onDestroy()
     }
 
