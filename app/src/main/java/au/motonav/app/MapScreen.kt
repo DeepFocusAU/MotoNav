@@ -489,7 +489,9 @@ fun MapScreen(
         val inset = if (dashStrip == false) 0 else navInsetPx
         val vis = (mapH - inset).toDouble()
         if (vis <= 0) return doubleArrayOf(0.0, 160.0 * d, 0.0, 120.0 * d)
-        val up = maxOf(0.2 * vis, (BUTTON_SIZE.value + 16 + 24) * d)
+        // In SIM the ride card sits where 20% would be, so the test arrow rides just above it.
+        val clear = if (simMode) BUTTON_SIZE.value + 20 + 56 + 24 else BUTTON_SIZE.value + 16 + 24
+        val up = maxOf(0.2 * vis, clear * d)
         return doubleArrayOf(0.0, maxOf(0.0, vis - 2 * up), 0.0, inset.toDouble())
     }
 
@@ -561,7 +563,22 @@ fun MapScreen(
         if (lc.cameraMode != CameraMode.NONE) lc.cameraMode = followMode(navMode, headingUp, moving)
     }
     // Moving: lock me centred, 20% up from the bottom. Map, Nav, north-up and heading-up alike.
-    LaunchedEffect(moving, mapH, navInsetPx, dashStrip, style, hasLocation, simMode) {
+    // Fitting a route or track to the screen (newLatLngBounds) leaves its own padding on the camera,
+    // which put me near the top once Nav started following: put ours back whenever following starts.
+    val padNow = rememberUpdatedState { mv: Boolean -> followPadding(mv) }
+    val movingNow = rememberUpdatedState(isMoving(fix, simMode, simRunning))
+    LaunchedEffect(map, style, hasLocation, simMode) {
+        val lc = map?.locationComponent ?: return@LaunchedEffect
+        if (!lc.isLocationComponentActivated) return@LaunchedEffect
+        lc.addOnCameraTrackingChangedListener(object : org.maplibre.android.location.OnCameraTrackingChangedListener {
+            override fun onCameraTrackingDismissed() {}
+            override fun onCameraTrackingChanged(currentMode: Int) {
+                if (currentMode != CameraMode.NONE && System.currentTimeMillis() - lastZoomToMs > 5000)
+                    lc.paddingWhileTracking(padNow.value(movingNow.value), 400)
+            }
+        })
+    }
+    LaunchedEffect(moving, mapH, navInsetPx, dashStrip, navMode, activeRoute, style, hasLocation, simMode) {
         val lc = map?.locationComponent ?: return@LaunchedEffect
         if (!lc.isLocationComponentActivated || lc.cameraMode == CameraMode.NONE) return@LaunchedEffect
         if (System.currentTimeMillis() - lastZoomToMs < 5000) return@LaunchedEffect
