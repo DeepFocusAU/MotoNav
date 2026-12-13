@@ -704,6 +704,7 @@ fun MapScreen(
         val fabSize = if (maxWidth > 600.dp) 72.dp else 64.dp
         // Short window, e.g. MotoNav in a pop-up above the dash's tacho strip (about 320 x 515 dp).
         val compactHeight = maxHeight < 600.dp
+        val screenWidth = maxWidth  // read here: nested scopes can't see BoxWithConstraints' maxWidth
         // Height of the bottom-left column (My tracks, plus Settings under it unless the screen is short).
         // Controls under the top bar move down while the turn-by-turn banner is showing.
         val top = 12.dp  // the Nav panel sits beside the compass, so nothing needs to move down
@@ -1100,7 +1101,7 @@ fun MapScreen(
             // screen with SIM on, the bottom row is full, so it sits left of Map/Nav instead.
             val showDash = dashStrip == true
             val leftRowDp = 12 + (BUTTON_SIZE.value + 8) * (if (simEnabled) 3 else 2) - 8
-            val dashFits = maxWidth.value - leftRowDp - 8 >= 12 + BUTTON_SIZE.value * 2 + 8
+            val dashFits = screenWidth.value - leftRowDp - 8 >= 12 + BUTTON_SIZE.value * 2 + 8
             val dashButton: @Composable () -> Unit = {
                 RoundButton(
                     onClick = { onDashStrip(true) },
