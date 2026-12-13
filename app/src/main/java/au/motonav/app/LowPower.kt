@@ -13,7 +13,7 @@ import org.maplibre.android.style.layers.RasterLayer
 /**
  * L/Power: a dark map and fewer redraws, to save the phone's battery on a ride.
  *
- * The MotoDash (github.com/DeepFocusAU/husky701-dash) decides it when it's running: its
+ * The MotoDash (github.com/DeepFocusAU/MotoDash) decides it when it's running: its
  * L/Power (the last step of its brightness cycle, on by itself below 25 % battery) is sent here as
  * launch extra / broadcast [EXTRA_ON]. Without the dash, MotoNav uses the same battery rule itself:
  * on below 25 %, off again at 30 %. Brightness is never changed.
