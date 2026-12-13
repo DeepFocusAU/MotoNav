@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Straighten
@@ -475,11 +476,17 @@ fun MapScreen(
 
     // Height of the map view in px (it shrinks while the dash strip is showing).
     var mapH by remember { mutableIntStateOf(0) }
+    // The part of the phone's navigation bar the map runs under (0 above the dash strip).
+    var navInsetPx by remember { mutableIntStateOf(0) }
     // Where "me" sits when the camera follows: while moving, centred left to right and 20% up from
     // the bottom of the map (Damien, 2026-12-13). Standing still: the lower middle, above the buttons.
     fun followPadding(moving: Boolean): DoubleArray {
         val d = context.resources.displayMetrics.density.toDouble()
-        return if (moving && mapH > 0) doubleArrayOf(0.0, 0.6 * mapH, 0.0, 0.0)
+        val vis = (mapH - navInsetPx).toDouble()
+        // Never behind the bottom buttons (or the SIM ride card): at least clear of them.
+        val minUp = (if (simMode) BUTTON_SIZE.value + 20 + 56 + 24 else BUTTON_SIZE.value + 16 + 24) * d
+        val up = maxOf(0.2 * vis, minUp)
+        return if (moving && vis > 0) doubleArrayOf(0.0, maxOf(0.0, vis - 2 * up), 0.0, navInsetPx.toDouble())
         else doubleArrayOf(0.0, 160.0 * d, 0.0, (if (simMode) 160.0 else 120.0) * d)
     }
 
@@ -489,7 +496,7 @@ fun MapScreen(
         val s = style
         if (m == null || s == null) return@LaunchedEffect
         // Sit the rider in the lower-middle of the clear map area, above the bottom controls.
-        val pad = followPadding(isMoving(fix, simMode))
+        val pad = followPadding(isMoving(fix, simMode, simRunning))
         m.moveCamera(CameraUpdateFactory.paddingTo(pad[0], pad[1], pad[2], pad[3]))
         // moveCamera cancels a fly-to that's under way (e.g. a GPX opened at start-up): fly again.
         if (System.currentTimeMillis() - lastZoomToMs < 5000) lastZoomData?.let { m.zoomTo(it) }
@@ -521,7 +528,7 @@ fun MapScreen(
         // Leave a fly-to-track alone (an opened GPX), or this would cut its animation short.
         if (!navMode && System.currentTimeMillis() - lastZoomToMs < 5000) return@LaunchedEffect
         val cam = m.cameraPosition
-        val mv = isMoving(fix, simMode)
+        val mv = isMoving(fix, simMode, simRunning)
         // Nav stays flat 2D: a stray two-finger drag can't tilt it.
         m.uiSettings.isTiltGesturesEnabled = !navMode
         if (navMode) {
@@ -544,14 +551,14 @@ fun MapScreen(
     }
 
     // Heading-up while standing still uses the phone's compass; once moving, the GPS course.
-    val moving = isMoving(fix, simMode)
+    val moving = isMoving(fix, simMode, simRunning)
     LaunchedEffect(moving, navMode, headingUp) {
         val lc = map?.locationComponent ?: return@LaunchedEffect
         if (!lc.isLocationComponentActivated || !(navMode || headingUp)) return@LaunchedEffect
         if (lc.cameraMode != CameraMode.NONE) lc.cameraMode = followMode(navMode, headingUp, moving)
     }
     // Moving: lock me centred, 20% up from the bottom. Map, Nav, north-up and heading-up alike.
-    LaunchedEffect(moving, mapH, style, hasLocation, simMode) {
+    LaunchedEffect(moving, mapH, navInsetPx, style, hasLocation, simMode) {
         val lc = map?.locationComponent ?: return@LaunchedEffect
         if (!lc.isLocationComponentActivated || lc.cameraMode == CameraMode.NONE) return@LaunchedEffect
         if (System.currentTimeMillis() - lastZoomToMs < 5000) return@LaunchedEffect
@@ -705,6 +712,11 @@ fun MapScreen(
         // Short window, e.g. MotoNav in a pop-up above the dash's tacho strip (about 320 x 515 dp).
         val compactHeight = maxHeight < 600.dp
         val screenWidth = maxWidth  // read here: nested scopes can't see BoxWithConstraints' maxWidth
+        // Dash strip hidden: a round DASH button left of the locator. On a narrow screen with SIM on,
+        // the bottom row is full, so it sits left of Map/Nav instead.
+        val showDash = dashStrip == true
+        val leftRowDp = 12 + (BUTTON_SIZE.value + 8) * (if (simEnabled) 3 else 2) - 8
+        val dashFits = screenWidth.value - leftRowDp - 8 >= 12 + BUTTON_SIZE.value * 2 + 8
         // Height of the bottom-left column (My tracks, plus Settings under it unless the screen is short).
         // Controls under the top bar move down while the turn-by-turn banner is showing.
         val top = 12.dp  // the Nav panel sits beside the compass, so nothing needs to move down
@@ -806,6 +818,8 @@ fun MapScreen(
             },
             modifier = Modifier.fillMaxSize().onSizeChanged { mapH = it.height },
         )
+        Spacer(Modifier.align(Alignment.BottomStart).windowInsetsBottomHeight(WindowInsets.navigationBars)
+            .onSizeChanged { navInsetPx = it.height })
         // Status bar scrim: a soft dark fade behind the phone's time, battery and signal so the
         // white icons read on any map, while the map still runs to the top edge.
         Box(
@@ -1024,7 +1038,7 @@ fun MapScreen(
                     modifier = Modifier.padding(vertical = 2.dp),
                 )
             }
-            if (compactHeight) RoundButton(onClick = { showSettings = true }) {
+            RoundButton(onClick = { showSettings = true }) {
                 Icon(Icons.Rounded.Settings, contentDescription = "Settings", modifier = Modifier.size(ICON_SIZE))
             }
             if (offlineStatus.queued > 0) {
@@ -1097,11 +1111,6 @@ fun MapScreen(
                     },
                 ) { Icon(Icons.Rounded.MyLocation, contentDescription = "Centre on my location", modifier = Modifier.size(ICON_SIZE)) }
             }
-            // Dash strip hidden: a round DASH button brings it back, left of the locator. On a narrow
-            // screen with SIM on, the bottom row is full, so it sits left of Map/Nav instead.
-            val showDash = dashStrip == true
-            val leftRowDp = 12 + (BUTTON_SIZE.value + 8) * (if (simEnabled) 3 else 2) - 8
-            val dashFits = screenWidth.value - leftRowDp - 8 >= 12 + BUTTON_SIZE.value * 2 + 8
             val dashButton: @Composable () -> Unit = {
                 RoundButton(
                     onClick = { onDashStrip(true) },
@@ -1197,7 +1206,7 @@ fun MapScreen(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .navigationBarsPadding()
-                    .padding(start = 12.dp, end = 12.dp + BUTTON_SIZE + 8.dp, bottom = BUTTON_SIZE + 80.dp),
+                    .padding(start = 12.dp, end = 12.dp + (BUTTON_SIZE + 8.dp) * (if (showDash && !dashFits) 2 else 1), bottom = BUTTON_SIZE + 80.dp),
                 shape = RoundedCornerShape(28.dp),
                 shadowElevation = 4.dp,
                 color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -1246,7 +1255,7 @@ fun MapScreen(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .navigationBarsPadding()
-                    .padding(start = 12.dp, end = 12.dp + BUTTON_SIZE + 8.dp, bottom = BUTTON_SIZE + 20.dp)
+                    .padding(start = 12.dp, end = 12.dp + (BUTTON_SIZE + 8.dp) * (if (showDash && !dashFits) 2 else 1), bottom = BUTTON_SIZE + 20.dp)
                     .fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp),
                 color = Color.White.copy(alpha = 0.85f),
@@ -1817,8 +1826,8 @@ private fun followMode(navMode: Boolean, headingUp: Boolean, moving: Boolean = t
 }
 
 /** Simulated fixes always count as moving; real GPS needs a course and some speed. */
-private fun isMoving(fix: Location?, simMode: Boolean): Boolean =
-    simMode || (fix != null && fix.hasBearing() && fix.speed > 2f)
+private fun isMoving(fix: Location?, simMode: Boolean, simRunning: Boolean): Boolean =
+    if (simMode) simRunning else (fix != null && fix.hasBearing() && fix.speed > 2f)
 
 private fun Context.hasLocationPermission(): Boolean =
     ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
