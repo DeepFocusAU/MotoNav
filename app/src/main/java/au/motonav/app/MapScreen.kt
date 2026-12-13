@@ -1395,8 +1395,9 @@ fun MapScreen(
         // Husky701 dash strip: a small tab at the bottom edge hides the strip so MotoNav has the whole
         // screen, and the same tab (chevron up) brings it back. Only when the dash supports it.
         // Right of centre, clear of the bottom-left buttons (My tracks, Measure, Search, SIM).
-        if (dashStrip != null && !cardShowing) {
-            val hidden = dashStrip
+        // Only while the strip is hidden (Damien, 2026-12-13): to hide it, swipe down on the strip itself.
+        if (dashStrip == true && !cardShowing) {
+            val hidden = true
             Surface(
                 onClick = { onDashStrip(hidden) },
                 modifier = Modifier
