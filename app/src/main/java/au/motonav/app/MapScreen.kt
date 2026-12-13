@@ -124,7 +124,7 @@ import org.maplibre.android.maps.Style
 private val START = LatLng(-33.70, 150.30)
 
 /** A tapped waypoint or a long-press dropped pin. */
-data class PlaceInfo(val name: String, val desc: String, val lat: Double, val lon: Double, val isPin: Boolean)
+data class PlaceInfo(val name: String, val desc: String, val lat: Double, val lon: Double, val isPin: Boolean, val kind: PlaceKind = PlaceKind.PLACE)
 
 @Composable
 fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
@@ -158,6 +158,20 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     var measureB by remember { mutableStateOf<LatLng?>(null) }
     var camTick by remember { mutableStateOf(0) }
     var showSearch by remember { mutableStateOf(false) }
+    // Go-to: recents and favourites, the trip being planned (route options), and search results shown on the map.
+    val savedPlaces = remember { SavedPlaces(context) }
+    var favTick by remember { mutableStateOf(0) }
+    var plan by remember { mutableStateOf<RoutePlan?>(null) }
+    val planToken = remember { intArrayOf(0) }
+    var addingStop by remember { mutableStateOf(false) }
+    var fuelRangeKm by remember { mutableStateOf(prefs.getInt("fuel_range_km", 250)) }
+    var editFuelRange by remember { mutableStateOf(false) }
+    var searchPins by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
+    var searchPinsLabel by remember { mutableStateOf("") }
+    // Stops still ahead on the route being ridden (for rerouting), and its destination.
+    var tripStops by remember { mutableStateOf<List<GpxPoint>>(emptyList()) }
+    var tripDest by remember { mutableStateOf<GpxPoint?>(null) }
+    var tripDestName by remember { mutableStateOf("") }
     // Download maps: pick an area inside a frame on the map.
     var pickingArea by remember { mutableStateOf(false) }
     var areaFrame by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
@@ -310,7 +324,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         if (hasLocation && prefs.getBoolean("track_history", false) && !Recorder.state.value.recording) setRecording(true)
     }
 
-    fun startRoute(dest: LatLng, profile: RouteProfile, reroute: Boolean = false, fromSaved: Boolean = false) {
+    fun startRoute(dest: LatLng, profile: RouteProfile, reroute: Boolean = false, fromSaved: Boolean = false, via: List<GpxPoint> = emptyList()) {
         if (!Router.available(context)) {
             notify("No offline routing data on this phone yet")
             return
@@ -320,7 +334,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             ?: return
         routing = true
         scope.launch {
-            runCatching { Router.route(context, from, GpxPoint(dest.latitude, dest.longitude), profile) }
+            runCatching { Router.routeVia(context, listOf(from) + via + GpxPoint(dest.latitude, dest.longitude), profile) }
                 .onSuccess { r ->
                     activeRoute = r
                     followTrack = true
@@ -334,10 +348,79 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         }
     }
 
+    // Plan a trip: work out route options from here (or the map centre) through any stops to the destination.
+    fun planRoute(destName: String, dest: GpxPoint, stops: List<SearchResult> = emptyList(), profile: RouteProfile = routeProfile, fromSaved: Boolean = false) {
+        place = null
+        searchPins = emptyList()
+        val from = fix?.let { GpxPoint(it.latitude, it.longitude) }
+            ?: map?.cameraPosition?.target?.let { GpxPoint(it.latitude, it.longitude) }
+        val start = RoutePlan(destName, dest, stops, busy = true, fromSaved = fromSaved)
+        plan = start
+        if (!Router.available(context)) {
+            plan = start.copy(busy = false, error = "No offline routing data on this phone yet. Add it under Settings to get directions.")
+            return
+        }
+        if (from == null) { plan = start.copy(busy = false, error = "Waiting for your position."); return }
+        routeProfile = profile
+        val token = ++planToken[0]
+        scope.launch {
+            val result = runCatching { Router.options(context, listOf(from) + stops.map { it.point } + dest, profile) }
+            // Ignore an answer for a plan that was closed or changed while we were working.
+            if (plan == null || token != planToken[0]) return@launch
+            plan = result.fold(
+                onSuccess = { start.copy(options = it, busy = false, error = if (it.isEmpty()) "Couldn't find a route." else null) },
+                onFailure = { start.copy(busy = false, error = Router.friendlyError(it)) },
+            )
+        }
+    }
+
+    // Ride a saved route or track: its own path first (option 1), plus fresh routes to its end as alternatives.
+    fun planSaved(name: String, path: List<GpxPoint>, profile: RouteProfile) {
+        if (path.size < 2) return
+        place = null
+        searchPins = emptyList()
+        val from = fix?.let { GpxPoint(it.latitude, it.longitude) }
+            ?: map?.cameraPosition?.target?.let { GpxPoint(it.latitude, it.longitude) }
+        val start = RoutePlan(name, path.last(), busy = true, fromSaved = true, savedPath = path)
+        plan = start
+        if (!Router.available(context)) {
+            plan = start.copy(busy = false, error = "No offline routing data on this phone yet. Add it under Settings to get directions.")
+            return
+        }
+        routeProfile = profile
+        val token = ++planToken[0]
+        scope.launch {
+            val saved = runCatching { Router.followPath(context, from, path, profile) }
+            val others = if (from != null) runCatching { Router.options(context, listOf(from, path.last()), profile) }.getOrDefault(emptyList()) else emptyList()
+            if (plan == null || token != planToken[0]) return@launch
+            val opts = listOfNotNull(saved.getOrNull()) + others.map { if (it.tag == "Best") it.copy(tag = "Fresh route") else it }
+            plan = start.copy(
+                options = opts, busy = false,
+                error = if (opts.isEmpty()) (saved.exceptionOrNull()?.let { Router.friendlyError(it) } ?: "Couldn't find a route.") else null,
+            )
+        }
+    }
+
+    fun goWithPlan() {
+        val p = plan ?: return
+        val r = p.chosen ?: return
+        activeRoute = r
+        tripStops = p.stops.map { it.point }
+        tripDest = p.dest
+        tripDestName = p.destName
+        followTrack = true
+        routeSaved = p.fromSaved
+        simRunning = false
+        plan = null
+        navMode = true
+    }
+
     val mapView = rememberMapViewWithLifecycle()
     val currentLayer = rememberUpdatedState(layer)
     val currentFix = rememberUpdatedState(fix)
     val measuringState = rememberUpdatedState(measuring)
+    val searchPinsState = rememberUpdatedState(searchPins)
+    val planState = rememberUpdatedState(plan)
 
     // (Re)load the style whenever the chosen base layer changes.
     LaunchedEffect(map, layer) {
@@ -472,9 +555,39 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         style?.showPin(p?.lat, p?.lon)
     }
 
-    // Draw the active route.
-    LaunchedEffect(style, activeRoute) {
-        style?.showRoute(activeRoute?.points)
+    // Draw the active route, or the option picked while planning; other options in grey; dirt dashed brown.
+    LaunchedEffect(style, activeRoute, plan) {
+        val s = style ?: return@LaunchedEffect
+        val shown = activeRoute ?: plan?.chosen
+        s.showRoute(shown?.points)
+        s.showRouteOptions(if (activeRoute == null) plan?.options.orEmpty() else emptyList(), plan?.selected ?: 0, shown)
+        s.showTripMarkers(plan?.dest ?: tripDest?.takeIf { activeRoute != null },
+            plan?.stops?.map { it.point } ?: if (activeRoute != null) tripStops else emptyList())
+    }
+    // Fit the route options above the card.
+    LaunchedEffect(map, style, plan?.options) {
+        val m = map ?: return@LaunchedEffect
+        val opts = plan?.options.orEmpty()
+        if (style == null || opts.isEmpty()) return@LaunchedEffect
+        if (m.locationComponent.isLocationComponentActivated) m.locationComponent.cameraMode = CameraMode.NONE
+        val b = org.maplibre.android.geometry.LatLngBounds.Builder()
+        opts.forEach { r -> r.points.forEach { b.include(LatLng(it.lat, it.lon)) } }
+        val d = context.resources.displayMetrics.density
+        runCatching {
+            m.animateCamera(CameraUpdateFactory.newLatLngBounds(b.build(), (36 * d).toInt(), (90 * d).toInt(), (36 * d).toInt(), (340 * d).toInt()), 600)
+        }
+    }
+    // Fuel check for the picked route option (online only): the longest stretch without a servo.
+    LaunchedEffect(plan?.options, plan?.selected) {
+        val p = plan ?: return@LaunchedEffect
+        val i = p.selected
+        val r = p.chosen ?: return@LaunchedEffect
+        if (i in p.fuelGapKm || !PlaceSearch.online(context)) return@LaunchedEffect
+        val gap = PlaceSearch.longestFuelGapKm(r.points) ?: return@LaunchedEffect
+        plan = plan?.takeIf { it.options == p.options }?.let { it.copy(fuelGapKm = it.fuelGapKm + (i to gap)) } ?: plan
+    }
+    LaunchedEffect(style, searchPins) {
+        style?.showSearchPins(searchPins)
     }
 
     // Draw the ride being recorded.
@@ -501,6 +614,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     }
     LaunchedEffect(nextManeuver?.first, nextManeuver?.third?.let { (it / 50).toInt() }) {
         val (i, m, d) = nextManeuver ?: return@LaunchedEffect
+        if (m.verbal.isBlank()) return@LaunchedEffect  // silent markers ("Follow the track")
         if (d < 600 && d > 150 && announced.add("far$i")) {
             say("In %d metres, %s".format(((d / 100).toInt() * 100).coerceAtLeast(100), m.verbal), "far$i")
         } else if (d <= 90 && announced.add("now$i")) {
@@ -510,7 +624,10 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
     LaunchedEffect(offTrack, route) {
         if (route == null || !offTrack || routing) return@LaunchedEffect
         delay(8000)  // still off the route after 8 s: work out a new one
-        route.points.lastOrNull()?.let { startRoute(LatLng(it.lat, it.lon), route.profile, reroute = true) }
+        val f = fix
+        val ahead = if (f == null) tripStops else tripStops.filter { TrackSimulator.distanceM(GpxPoint(f.latitude, f.longitude), it) > 150 }
+        tripStops = ahead
+        route.points.lastOrNull()?.let { startRoute(LatLng(it.lat, it.lon), route.profile, reroute = true, via = ahead) }
     }
 
     // Simulator clock: 4 fixes a second while playing.
@@ -570,6 +687,23 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                                 return@addOnMapClickListener true
                             }
                             val pt: PointF = m.projection.toScreenLocation(latLng)
+                            val near = android.graphics.RectF(pt.x - 40, pt.y - 40, pt.x + 40, pt.y + 40)
+                            // A search result dot: its card.
+                            m.queryRenderedFeatures(near, SEARCH_PIN_LAYER).firstOrNull()?.let { f ->
+                                val r = searchPinsState.value.getOrNull(f.getNumberProperty("idx")?.toInt() ?: -1)
+                                if (r != null) {
+                                    place = PlaceInfo(r.name, r.detail, r.lat, r.lon, isPin = false, kind = r.kind)
+                                    return@addOnMapClickListener true
+                                }
+                            }
+                            // A grey alternative route: pick it.
+                            if (planState.value != null) {
+                                m.queryRenderedFeatures(near, ROUTE_ALT_LAYER).firstOrNull()?.getNumberProperty("idx")?.toInt()?.let { i ->
+                                    plan = planState.value?.copy(selected = i)
+                                    return@addOnMapClickListener true
+                                }
+                                return@addOnMapClickListener false
+                            }
                             val hit = m.queryRenderedFeatures(pt, GPX_WAYPOINT_LAYER).firstOrNull()
                                 ?: m.queryRenderedFeatures(
                                     android.graphics.RectF(pt.x - 40, pt.y - 40, pt.x + 40, pt.y + 40),
@@ -579,14 +713,14 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                             place = if (hit != null && gp != null) PlaceInfo(
                                 hit.getStringProperty("name") ?: "Waypoint",
                                 hit.getStringProperty("desc") ?: "",
-                                gp.latitude(), gp.longitude(), isPin = false,
+                                gp.latitude(), gp.longitude(), isPin = false, kind = PlaceKind.WAYPOINT,
                             ) else null
                             placeRouteStep = false
                             if (hit == null) simBarVisible = true
                             hit != null
                         }
                         m.addOnMapLongClickListener { latLng ->
-                            if (measuringState.value) return@addOnMapLongClickListener true
+                            if (measuringState.value || planState.value != null) return@addOnMapLongClickListener true
                             // Long-press on (or near) your own location arrow: save it as a named waypoint.
                             val me = currentFix.value
                             if (me != null) {
@@ -639,7 +773,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         )
 
         // My tracks, bottom left. Hidden while a bottom card is up.
-        val cardShowing = place != null || (activeRoute != null && !navMode) || measuring || pickingArea
+        val cardShowing = place != null || plan != null || (activeRoute != null && !navMode) || measuring || pickingArea
         if (!cardShowing) Surface(
             onClick = { showLibrary = true },
             modifier = Modifier
@@ -732,7 +866,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     nm?.let { TurnArrow(it.second.type, Color.White, size = 36.dp); Spacer(Modifier.width(8.dp)) }
                     Column(Modifier.weight(1f)) {
                         Text(
-                            if (arrived) "Arrived" else nm?.let { formatDistance(it.third) } ?: "%.1f km".format(r.lengthKm),
+                            if (arrived) "Arrived" else nm?.let { if (it.second.verbal.isBlank()) formatDistance(progress?.remainingM ?: it.third) else formatDistance(it.third) } ?: "%.1f km".format(r.lengthKm),
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             lineHeight = 24.sp,
@@ -1139,80 +1273,67 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
             .fillMaxWidth()
         val pl = place
+        val pln = plan
         if (pl != null) {
-            Card(cardModifier, elevation = androidx.compose.material3.CardDefaults.cardElevation(6.dp)) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(pl.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 2)
-                    if (pl.desc.isNotBlank()) Text(pl.desc, style = MaterialTheme.typography.bodyMedium, maxLines = 4)
-                    val here = fix
-                    Text(
-                        "%.5f, %.5f".format(pl.lat, pl.lon) +
-                            (here?.let { "  ·  " + formatDistance(TrackSimulator.distanceM(GpxPoint(it.latitude, it.longitude), GpxPoint(pl.lat, pl.lon))) + " away" } ?: ""),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    if (placeRouteStep) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            RouteProfile.entries.forEach { p ->
-                                FilterChip(selected = routeProfile == p, onClick = { routeProfile = p }, label = { Text(p.label, maxLines = 1) })
-                            }
+            val fav = remember(pl, favTick) { savedPlaces.isFavourite(pl.name, pl.lat, pl.lon) }
+            PlaceCard(
+                name = pl.name,
+                desc = pl.desc,
+                point = GpxPoint(pl.lat, pl.lon),
+                kind = pl.kind,
+                here = fix?.let { GpxPoint(it.latitude, it.longitude) },
+                favourite = fav,
+                canSaveWaypoint = pl.isPin || pl.kind != PlaceKind.WAYPOINT,
+                onDirections = { planRoute(pl.name, GpxPoint(pl.lat, pl.lon)) },
+                onRidePath = if (pl.kind == PlaceKind.TRACK || pl.kind == PlaceKind.ROUTE) items.firstOrNull { it.name == pl.name }
+                    ?.data?.tracks?.flatMap { it.points }?.takeIf { it.size >= 2 }?.let { path ->
+                        {
+                            val item = items.first { it.name == pl.name }
+                            planSaved(pl.name, path, RouteProfile.entries.firstOrNull { it.name == item.profile } ?: routeProfile)
                         }
-                        Text(
-                            when (routeProfile) {
-                                RouteProfile.TAR -> "Sealed roads, avoids dirt."
-                                RouteProfile.GRAVEL -> "Happy on gravel, avoids highways."
-                                RouteProfile.ADVENTURE -> "Prefers tracks and fire trails, no highways."
-                            } + if (!Router.available(context)) " No offline routing data on this phone yet." else "",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                        if (routing) Text("Working it out…", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { place = null }) { Text("Close") }
-                        if (pl.isPin && !placeRouteStep) {
-                            TextButton(onClick = { saveWptAt = GpxPoint(pl.lat, pl.lon); place = null }) { Text("Save") }
-                        }
-                        if (!placeRouteStep) {
-                            Button(onClick = { placeRouteStep = true }) { Text("Navigate") }
-                        } else {
-                            Button(enabled = !routing, onClick = {
-                                startRoute(LatLng(pl.lat, pl.lon), routeProfile)
-                                place = null
-                            }) { Text("Get route") }
-                        }
-                    }
-                }
-            }
+                    } else null,
+                onFavourite = {
+                    val on = savedPlaces.toggleFavourite(SearchResult(pl.name, pl.desc, pl.lat, pl.lon, "Mine", pl.kind))
+                    favTick++
+                    notify(if (on) "Added to favourites (top of Search)" else "Removed from favourites")
+                },
+                onSaveWaypoint = { saveWptAt = GpxPoint(pl.lat, pl.lon); place = null },
+                onClose = { place = null },
+                onCopied = { notify(it) },
+                modifier = cardModifier,
+            )
+        } else if (pln != null) {
+            RoutePlanCard(
+                plan = pln,
+                profile = routeProfile,
+                routingAvailable = Router.available(context),
+                onProfile = { p ->
+                    val sp = pln.savedPath
+                    if (sp != null && pln.stops.isEmpty()) planSaved(pln.destName, sp, p) else planRoute(pln.destName, pln.dest, pln.stops, p, pln.fromSaved)
+                },
+                onSelect = { i -> plan = pln.copy(selected = i) },
+                onGo = { goWithPlan() },
+                onAddStop = { addingStop = true; showSearch = true },
+                onRemoveStop = { i -> planRoute(pln.destName, pln.dest, pln.stops.filterIndexed { j, _ -> j != i }, routeProfile, pln.fromSaved) },
+                onSave = { saveRouteOpen = true },
+                onClose = { plan = null },
+                modifier = cardModifier,
+                fuelRangeKm = fuelRangeKm,
+                onFuelRange = { editFuelRange = true },
+            )
         } else if (activeRoute != null && !navMode) {
-            // Route preview (also shown when you leave Nav with a route still active).
+            // A route is set but you left Nav: summary and Resume.
             val r = activeRoute!!
-            Card(cardModifier, elevation = androidx.compose.material3.CardDefaults.cardElevation(6.dp)) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        "%.0f km  ·  %s".format(r.lengthKm, formatDuration(r.timeSec)),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        RouteProfile.entries.forEach { p ->
-                            FilterChip(
-                                selected = r.profile == p,
-                                enabled = !routing,
-                                onClick = {
-                                    if (p != r.profile) r.points.lastOrNull()?.let { startRoute(LatLng(it.lat, it.lon), p) }
-                                    routeProfile = p
-                                },
-                                label = { Text(p.label, maxLines = 1) },
-                            )
-                        }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                        if (routing) Text("Working it out…", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { activeRoute = null; simRunning = false; followTrack = false }) { Text("Cancel") }
-                        if (!routeSaved) TextButton(enabled = !routing, onClick = { saveRouteOpen = true }) { Text("Save") }
-                        Button(enabled = !routing, onClick = { navMode = true }) { Text("Start") }
-                    }
-                }
-            }
+            ActiveRouteCard(
+                r = r,
+                destName = tripDestName,
+                saved = routeSaved,
+                busy = routing,
+                onCancel = { activeRoute = null; tripStops = emptyList(); tripDest = null; simRunning = false; followTrack = false },
+                onSave = { saveRouteOpen = true },
+                onResume = { navMode = true },
+                modifier = cardModifier,
+            )
         }
 
         if (confirmEnd) AlertDialog(
@@ -1224,7 +1345,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             confirmButton = {
                 TextButton(onClick = {
                     confirmEnd = false
-                    activeRoute = null; simRunning = false; navMode = false; simMode = false; fix = null; followTrack = false
+                    activeRoute = null; tripStops = emptyList(); tripDest = null; simRunning = false; navMode = false; simMode = false; fix = null; followTrack = false
                 }) { Text("End") }
             },
             dismissButton = { TextButton(onClick = { confirmEnd = false }) { Text("Keep going") } },
@@ -1247,7 +1368,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         }
 
         // Scale bar, bottom left above My tracks (the SIM progress strip takes its place while simulating).
-        if (metersPerPixel > 0 && pl == null && !(activeRoute != null && !navMode) && !(simMode && simulator != null)) {
+        if (metersPerPixel > 0 && pl == null && plan == null && !(activeRoute != null && !navMode) && !(simMode && simulator != null)) {
             val density = LocalDensity.current.density
             val maxM = metersPerPixel * 90 * density
             val nice = listOf(10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 20_000.0, 50_000.0, 100_000.0, 200_000.0)
@@ -1264,6 +1385,31 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             }
         }
 
+        // Search results on the map: a pill at the top says what they are; its X clears them.
+        if (searchPins.isNotEmpty() && plan == null && !navMode) {
+            Surface(
+                onClick = { searchPins = emptyList(); place = null },
+                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 12.dp),
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 2.dp,
+                border = FLAT_BORDER,
+            ) {
+                Row(Modifier.padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("%s · %d".format(searchPinsLabel.ifBlank { "Results" }, searchPins.size), style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold, maxLines = 1)
+                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Rounded.Close, contentDescription = "Clear search results", modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+
+        if (editFuelRange) FuelRangeDialog(
+            current = fuelRangeKm,
+            onSave = { fuelRangeKm = it; prefs.edit().putInt("fuel_range_km", it).apply(); editFuelRange = false },
+            onCancel = { editFuelRange = false },
+        )
+
         // Save a waypoint with a name.
         saveWptAt?.let { at ->
             val n = (items.firstOrNull { it.id == Library.PLACES_ID }?.data?.waypoints?.size ?: 0) + 1
@@ -1278,14 +1424,14 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 onCancel = { saveWptAt = null },
             )
         }
-        if (saveRouteOpen) activeRoute?.let { r ->
+        if (saveRouteOpen) (plan?.chosen ?: activeRoute)?.let { r ->
             NameDialog(
                 title = "Save route",
                 initial = "Route (${r.profile.label}) %.0f km".format(r.lengthKm),
                 onSave = { name ->
                     items = library.saveRoute(items, r, name)
                     saveRouteOpen = false
-                    routeSaved = true
+                    if (plan?.chosen == r) plan = plan?.copy(fromSaved = true) else routeSaved = true
                     notify("Saved to My tracks > Routes")
                 },
                 onCancel = { saveRouteOpen = false },
@@ -1293,12 +1439,14 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         }
 
         // System Back closes the tool or card on screen instead of leaving the app.
-        androidx.activity.compose.BackHandler(enabled = pickingArea || measuring || place != null || (activeRoute != null && !navMode)) {
+        androidx.activity.compose.BackHandler(enabled = pickingArea || measuring || place != null || plan != null || searchPins.isNotEmpty() || (activeRoute != null && !navMode)) {
             when {
                 pickingArea -> pickingArea = false
                 measuring -> { measuring = false; measureA = null; measureB = null }
                 place != null -> place = null
-                else -> { activeRoute = null; simRunning = false; followTrack = false }
+                plan != null -> plan = null
+                searchPins.isNotEmpty() -> searchPins = emptyList()
+                else -> { activeRoute = null; tripStops = emptyList(); tripDest = null; simRunning = false; followTrack = false }
             }
         }
 
@@ -1441,18 +1589,55 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
 
         // Full-screen pages, drawn over everything else.
         if (showSearch) {
+            val stopMode = addingStop && plan != null
+            fun closeSearch() { showSearch = false; addingStop = false }
+            fun showPlace(r: SearchResult) {
+                map?.locationComponent?.takeIf { it.isLocationComponentActivated }?.cameraMode = CameraMode.NONE
+                map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(r.lat, r.lon), 13.0), 600)
+                place = PlaceInfo(r.name, r.detail, r.lat, r.lon, isPin = r.kind == PlaceKind.COORDS || r.source == "Map", kind = r.kind)
+                placeRouteStep = false
+            }
             SearchPage(
                 items = items,
                 here = fix?.let { GpxPoint(it.latitude, it.longitude) },
+                mapCentre = map?.cameraPosition?.target?.let { GpxPoint(it.latitude, it.longitude) },
                 online = remember { PlaceSearch.online(context) },
+                saved = savedPlaces,
+                title = if (stopMode) "Add a stop on the way" else "Search places or coordinates",
+                pickingStop = stopMode,
+                route = (activeRoute ?: plan?.chosen)?.points,
                 onPick = { r ->
-                    showSearch = false
-                    map?.locationComponent?.takeIf { it.isLocationComponentActivated }?.cameraMode = CameraMode.NONE
-                    map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(r.lat, r.lon), 13.0), 600)
-                    place = PlaceInfo(r.name, r.detail, r.lat, r.lon, isPin = true)
-                    placeRouteStep = false
+                    val p = plan
+                    if (stopMode && p != null) {
+                        closeSearch()
+                        planRoute(p.destName, p.dest, p.stops + r, routeProfile, p.fromSaved)
+                    } else {
+                        closeSearch()
+                        searchPins = emptyList()
+                        showPlace(r)
+                    }
                 },
-                onClose = { showSearch = false },
+                onDirections = { r ->
+                    closeSearch()
+                    val p = plan
+                    val dest = tripDest
+                    when {
+                        // While planning or riding a route, a place picked from "along route" becomes a stop on it.
+                        p != null && !stopMode -> planRoute(p.destName, p.dest, p.stops + r, routeProfile, p.fromSaved)
+                        activeRoute != null && dest != null ->
+                            planRoute(tripDestName, dest, listOf(r) + tripStops.map { SearchResult("Stop", "", it.lat, it.lon, "Mine") }, routeProfile)
+                        else -> planRoute(r.name, r.point)
+                    }
+                },
+                onShowOnMap = { list, label ->
+                    closeSearch()
+                    searchPins = list
+                    searchPinsLabel = label
+                    place = null
+                    map?.locationComponent?.takeIf { it.isLocationComponentActivated }?.cameraMode = CameraMode.NONE
+                    zoomTarget = GpxData("", emptyList(), list.map { GpxWaypoint(it.point, it.name, "") })
+                },
+                onClose = { closeSearch() },
             )
         }
         if (showLibrary) {
@@ -1461,9 +1646,10 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 here = fix?.let { GpxPoint(it.latitude, it.longitude) },
                 onNavigate = { item ->
                     showLibrary = false
-                    item.data.tracks.firstOrNull()?.points?.lastOrNull()?.let { end ->
+                    // Every track in the file, in order (a multi-day ride is often one track per day).
+                    item.data.tracks.flatMap { it.points }.takeIf { it.size >= 2 }?.let { path ->
                         val prof = RouteProfile.entries.firstOrNull { it.name == item.profile } ?: routeProfile
-                        startRoute(LatLng(end.lat, end.lon), prof, fromSaved = true)
+                        planSaved(item.name, path, prof)
                     }
                 },
                 followingId = if (followTrack && activeRoute == null) items.firstOrNull { it.visible && it.data.tracks.firstOrNull()?.points == activeTrack?.points }?.id else null,
@@ -1486,7 +1672,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     showLibrary = false
                     map?.locationComponent?.takeIf { it.isLocationComponentActivated }?.cameraMode = CameraMode.NONE
                     map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(w.point.lat, w.point.lon), 14.0), 600)
-                    place = PlaceInfo(w.name.ifBlank { "Waypoint" }, w.desc, w.point.lat, w.point.lon, isPin = false)
+                    place = PlaceInfo(w.name.ifBlank { "Waypoint" }, w.desc, w.point.lat, w.point.lon, isPin = false, kind = PlaceKind.WAYPOINT)
                 },
                 onWptRename = { ref, name -> items = library.renameWaypoint(items, ref.index, name) },
                 onWptDelete = { ref -> items = library.deleteWaypoint(items, ref.index) },
