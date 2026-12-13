@@ -11,4 +11,16 @@ package au.motonav.app
 object DashStrip {
     const val ACTION = "au.motonav.app.action.DASH_STRIP"
     const val EXTRA_HEIGHT_PX = "au.motonav.app.extra.DASH_STRIP_PX"
+
+    /**
+     * Sent with the height by a dash that lets MotoNav hide the strip: true while it is hidden
+     * (MotoNav then uses the whole screen and shows a tab to bring it back). A dash that never sends
+     * it can't be hidden, so MotoNav shows no hide tab.
+     */
+    const val EXTRA_HIDDEN = "au.motonav.app.extra.DASH_STRIP_HIDDEN"
+
+    /** MotoNav asks the dash to hide (visible = false) or show the strip. The dash answers with [ACTION]. */
+    const val DASH_PKG = "com.husky701.dash"
+    const val DASH_ACTION_VISIBLE = "com.husky701.dash.action.STRIP_VISIBLE"
+    const val DASH_EXTRA_VISIBLE = "com.husky701.dash.extra.VISIBLE"
 }

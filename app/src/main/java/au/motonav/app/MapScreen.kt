@@ -18,6 +18,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -127,7 +128,13 @@ private val START = LatLng(-33.70, 150.30)
 data class PlaceInfo(val name: String, val desc: String, val lat: Double, val lon: Double, val isPin: Boolean, val kind: PlaceKind = PlaceKind.PLACE)
 
 @Composable
-fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
+fun MapScreen(
+    incomingGpx: Uri? = null,
+    onIncomingHandled: () -> Unit = {},
+    /** Under the Husky701 dash strip: false = strip showing, true = hidden by the rider, null = no hideable strip. */
+    dashStrip: Boolean? = null,
+    onDashStrip: (visible: Boolean) -> Unit = {},
+) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("motonav", Context.MODE_PRIVATE) }
     var layer by remember {
@@ -488,11 +495,14 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         if (!navMode && System.currentTimeMillis() - lastZoomToMs < 5000) return@LaunchedEffect
         val cam = m.cameraPosition
         val mv = isMoving(fix, simMode)
+        // Nav stays flat 2D: a stray two-finger drag can't tilt it.
+        m.uiSettings.isTiltGesturesEnabled = !navMode
         if (navMode) {
-            // One transition: follow me, heading-up (compass when still, GPS course when moving), zoom 16, tilt 45.
+            // One transition: follow me, heading-up (compass when still, GPS course when moving), zoom 16,
+            // flat 2D (no tilt) so the road ahead and the turn arrows read at a glance.
             // MapLibre only animates zoom/tilt when entering tracking from NONE, so drop to NONE first.
             lc.cameraMode = CameraMode.NONE
-            lc.setCameraMode(followMode(true, headingUp, mv), 750, 16.0, null, 45.0, null)
+            lc.setCameraMode(followMode(true, headingUp, mv), 750, 16.0, null, 0.0, null)
         } else {
             // Leaving Nav: flat map, back out to a readable topo zoom.
             val z = minOf(cam.zoom, 14.0)
@@ -660,6 +670,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
         val fabSize = if (maxWidth > 600.dp) 72.dp else 64.dp
         // Short window, e.g. MotoNav in a pop-up above the dash's tacho strip (about 320 x 515 dp).
         val compactHeight = maxHeight < 600.dp
+        // Height of the bottom-left column (My tracks, plus Settings under it unless the screen is short).
         // Controls under the top bar move down while the turn-by-turn banner is showing.
         val top = 12.dp  // the Nav panel sits beside the compass, so nothing needs to move down
 
@@ -811,7 +822,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()
-                .padding(start = 12.dp + (BUTTON_SIZE + 8.dp) * (if (simEnabled) 3 else 2), bottom = 16.dp)
+                .padding(start = 12.dp + (BUTTON_SIZE + 8.dp) * (if (simEnabled) 2 else 1), bottom = 16.dp)
                 .size(BUTTON_SIZE),
             shape = androidx.compose.foundation.shape.CircleShape,
             color = MaterialTheme.colorScheme.surface,
@@ -1005,8 +1016,8 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             }
         }
 
-        // Bottom right: round buttons stacked up from the corner. Centre-on-me sits in the corner,
-        // and Map/Nav keeps its place in both modes (the zoom buttons above it hide in Nav).
+        // Bottom right: round buttons stacked up from the corner: Measure, zoom in and out, Map/Nav,
+        // and centre-on-me in the corner. Settings lives bottom left, under My tracks.
         if (!cardShowing) Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -1015,7 +1026,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            // Zoom works in Nav (3D) too: it zooms while still following you.
+            // Zoom works in Nav too: it zooms while still following you.
             fun zoom(dz: Double) {
                 val lc = map?.locationComponent
                 if (lc != null && lc.isLocationComponentActivated && lc.cameraMode != CameraMode.NONE) {
@@ -1050,9 +1061,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                     },
                 ) { Icon(Icons.Rounded.MyLocation, contentDescription = "Centre on my location") }
             }
-            // On a short screen (e.g. a pop-up window above the dash) settings moves up under the compass.
             modeButton()
-            if (!compactHeight) gearButton()
             locButton()
         }
 
@@ -1062,7 +1071,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 onDismissRequest = { showOffline = false },
                 title = { Text("Offline maps") },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             "Every map you view is kept for use with no signal, and anything not saved loads live. " +
                                 "Topo layers that allow it (Australia, NSW, QLD, Tas) also download by themselves: " +
@@ -1248,7 +1257,7 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 onDismissRequest = { showTrackPicker = false },
                 title = { Text("Follow which track?") },
                 text = {
-                    Column {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
                         gpx?.tracks?.forEachIndexed { i, t ->
                             TextButton(onClick = {
                                 simRunning = false
@@ -1365,6 +1374,34 @@ fun MapScreen(incomingGpx: Uri? = null, onIncomingHandled: () -> Unit = {}) {
                 contentColor = Color.White,
                 shadowElevation = 4.dp,
             ) { Text(msg, Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium) }
+        }
+
+        // Husky701 dash strip: a small tab at the bottom edge hides the strip so MotoNav has the whole
+        // screen, and the same tab (chevron up) brings it back. Only when the dash supports it.
+        // Right of centre, clear of the bottom-left buttons (My tracks, Measure, Search, SIM).
+        if (dashStrip != null && !cardShowing) {
+            val hidden = dashStrip
+            Surface(
+                onClick = { onDashStrip(hidden) },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .offset(x = if (simEnabled) 92.dp else 60.dp)
+                    .semantics { contentDescription = if (hidden) "Show the dash strip" else "Hide the dash strip for a full-screen map" },
+                shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
+                color = Color(0xE0101418),
+                contentColor = Color.White,
+                shadowElevation = 3.dp,
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ChevronGlyph(Color.White, up = hidden)
+                    Spacer(Modifier.width(4.dp))
+                    Text("DASH", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
         }
 
         // Scale bar, bottom left above My tracks (the SIM progress strip takes its place while simulating).
