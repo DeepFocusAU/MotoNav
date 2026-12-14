@@ -23,3 +23,4 @@ jobs:
         with:
           name: motonav-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          retention-days: 5   # keeps Actions storage under the quota
