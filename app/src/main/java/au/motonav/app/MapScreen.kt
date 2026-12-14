@@ -624,6 +624,13 @@ fun MapScreen(
         if (n > 0) notify("Saving topo maps for 5 km either side for offline use (%,d tiles)".format(n))
     }
 
+    // Remember where you parked: while the bike is powered (dash connected) and not simulating,
+    // note the position for "Find my bike". Only the phone's own fix; nothing is broadcast.
+    LaunchedEffect(fix, dashStrip, simMode) {
+        val f = fix
+        if (dashStrip == true && !simMode && f != null) BikeFinder.note(context, f.latitude, f.longitude)
+    }
+
     // Live GPS for the dashboard (the map dot has its own engine).
     DisposableEffect(hasLocation, simMode) {
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
@@ -1836,6 +1843,14 @@ fun MapScreen(
             LibraryPage(
                 items = items,
                 here = fix?.let { GpxPoint(it.latitude, it.longitude) },
+                findBike = BikeFinder.last(context)?.let { spot ->
+                    "Parked ${BikeFinder.ago(spot.timeMs)}" to {
+                        showLibrary = false
+                        map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(spot.lat, spot.lon), 15.0), 600)
+                        place = PlaceInfo("Your bike", "Where you last parked, ${BikeFinder.ago(spot.timeMs)}",
+                            spot.lat, spot.lon, isPin = false, kind = PlaceKind.WAYPOINT)
+                    }
+                },
                 onNavigate = { item ->
                     showLibrary = false
                     // Every track in the file, in order (a multi-day ride is often one track per day).

@@ -35,6 +35,8 @@ import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.TwoWheeler
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
@@ -142,6 +144,8 @@ fun LibraryPage(
     onClearAll: () -> Unit,
     onNavigate: (LibraryItem) -> Unit,
     onFollow: (LibraryItem) -> Unit,
+    /** "Find my bike": a caption (e.g. "Parked 2 h ago") and what to do when tapped, or null if never parked. */
+    findBike: Pair<String, () -> Unit>? = null,
     followingId: String? = null,
     onStopFollow: () -> Unit = {},
     onWptToggle: (WaypointRef, Boolean) -> Unit,
@@ -169,6 +173,27 @@ fun LibraryPage(
         },
     ) {
         Column {
+            findBike?.let { (caption, onFind) ->
+                androidx.compose.material3.Surface(
+                    onClick = onFind,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    shape = MaterialTheme.shapes.medium,
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(Icons.Rounded.TwoWheeler, contentDescription = null)
+                        Column(Modifier.weight(1f)) {
+                            Text("Find my bike", fontWeight = FontWeight.Bold)
+                            Text(caption, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null)
+                    }
+                }
+            }
             TabRow(selectedTabIndex = tab.ordinal) {
                 LibraryTab.entries.forEach { t ->
                     Tab(selected = tab == t, onClick = { tab = t }, text = { Text(t.label) })
