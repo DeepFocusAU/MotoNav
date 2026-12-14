@@ -19,6 +19,13 @@ object DashStrip {
      */
     const val EXTRA_HIDDEN = "au.motonav.app.extra.DASH_STRIP_HIDDEN"
 
+    /**
+     * Sent with the height: the dash's screen brightness, 0 to 1 (its level, night dimming included),
+     * or -1 for the phone's own. While the strip shows, its window sets the screen brightness; once
+     * hidden it can't, so MotoNav applies this to its own window, and the map doesn't jump brighter.
+     */
+    const val EXTRA_BRIGHTNESS = "au.motonav.app.extra.DASH_BRIGHTNESS"
+
     /** MotoNav asks the dash to hide (visible = false) or show the strip. The dash answers with [ACTION]. */
     const val DASH_PKG = "com.husky701.dash"
     const val DASH_ACTION_VISIBLE = "com.husky701.dash.action.STRIP_VISIBLE"

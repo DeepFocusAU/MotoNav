@@ -156,9 +156,18 @@ class MainActivity : ComponentActivity() {
         dashHidden.value = dashStripPx.intValue > 0 && intent.getBooleanExtra(DashStrip.EXTRA_HIDDEN, false)
         dashBack.isEnabled = dashStripPx.intValue > 0
         applySystemBars()
+        // Follow the dash's brightness (Damien, 2026-12-14): full screen matches the mini dash view.
+        applyBrightness(if (dashStripPx.intValue > 0) intent.getFloatExtra(DashStrip.EXTRA_BRIGHTNESS, -1f) else -1f)
+    }
+
+    /** -1 = the phone's own brightness. */
+    private fun applyBrightness(level: Float) {
+        val v = if (level in 0f..1f) level else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        if (window.attributes.screenBrightness != v) window.attributes = window.attributes.apply { screenBrightness = v }
     }
 
     private fun clearDashStrip() {
+        applyBrightness(-1f)
         dashStripPx.intValue = 0
         dashCanHide.value = false
         dashHidden.value = false
