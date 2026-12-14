@@ -210,6 +210,13 @@ class OfflineMaps(private val ctx: Context) {
         return true
     }
 
+    /** List an area saved some other way (MotoNav Topo vector tiles) under Downloaded areas. */
+    fun recordArea(b: LatLngBounds, layer: BaseLayer, name: String, tiles: Int) {
+        areas = listOf(OfflineArea(name, layer, b.longitudeWest, b.latitudeSouth, b.longitudeEast, b.latitudeNorth, tiles)) + areas
+        saveAreas()
+        publish()
+    }
+
     fun estimateArea(b: LatLngBounds, layer: BaseLayer): Long = estimate(b, AREA_MIN_ZOOM, layer.maxZoom)
 
     fun deleteArea(a: OfflineArea) {
@@ -229,6 +236,7 @@ class OfflineMaps(private val ctx: Context) {
     }
 
     private fun areaDone(a: OfflineArea): Int {
+        if (a.layer == BaseLayer.VECTOR_TOPO) return a.tiles // recorded only once fully saved
         var n = 0
         val b = LatLngBounds.from(a.north, a.east, a.south, a.west)
         for (z in AREA_MIN_ZOOM..a.layer.maxZoom) eachTile(b, z) { x, y -> if ("${tileLayer(a.layer, z).name}/$z/$x/$y" in done) n++ }

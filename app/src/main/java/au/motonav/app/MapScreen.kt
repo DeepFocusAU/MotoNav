@@ -1696,7 +1696,9 @@ fun MapScreen(
                                 pickingArea = false
                                 if (vector) {
                                     notify("Downloading MotoNav Topo for this area…")
+                                    val area = bounds
                                     VectorTopo.download(vTiles) { saved ->
+                                        if (saved >= 0) offline.recordArea(area, BaseLayer.VECTOR_TOPO, name, vTiles.size)
                                         notify(if (saved < 0) "No connection: MotoNav Topo couldn't download" else "MotoNav Topo saved for offline: $name (%,d new tiles)".format(saved))
                                     }
                                 } else {

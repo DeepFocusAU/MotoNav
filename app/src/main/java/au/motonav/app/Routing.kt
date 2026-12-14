@@ -23,10 +23,13 @@ enum class RouteProfile(
     val useTolls: Double,
     val useTracks: Double,
     val useDistance: Double,
+    /** Cruising speed cap (km/h) the router assumes; 0 = none. A low cap makes fast sealed highways
+     *  less attractive, so back roads and dirt win more often. */
+    val topSpeed: Int = 0,
 ) {
     TAR("Tar", 0.5, 0.0, 0.5, 0.0, 0.0),
-    GRAVEL("Gravel", 0.1, 0.5, 0.2, 0.5, 0.0),
-    ADVENTURE("Adventure", 0.0, 1.0, 0.0, 1.0, 0.3),
+    GRAVEL("Gravel", 0.1, 0.5, 0.2, 0.5, 0.0, topSpeed = 90),
+    ADVENTURE("Adventure", 0.0, 1.0, 0.0, 1.0, 0.5, topSpeed = 70),
 }
 
 data class Maneuver(
@@ -122,6 +125,11 @@ object Router {
             val json = JSONObject(e.routeRaw(request(stops, profile, alts).toString()))
             val trips = mutableListOf(json.getJSONObject("trip"))
             json.optJSONArray("alternates")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).optJSONObject("trip")?.let { trips += it } }
+            // Adventure also tries the shortest way, which usually cuts across on back roads and dirt
+            // where the main route stays on the sealed highway (#36).
+            if (profile == RouteProfile.ADVENTURE && stops.size == 2)
+                runCatching { JSONObject(e.routeRaw(request(stops, profile, 0, shortest = true).toString())).getJSONObject("trip") }
+                    .getOrNull()?.let { trips += it }
             val routes = trips.map { trip ->
                 val r = parse(trip, profile)
                 r.copy(surface = runCatching { surface(e, trip) }.getOrNull(), via = via(trip))
@@ -242,7 +250,7 @@ object Router {
         }
     }
 
-    private fun request(stops: List<GpxPoint>, profile: RouteProfile, alternates: Int, through: Boolean = false) = JSONObject()
+    private fun request(stops: List<GpxPoint>, profile: RouteProfile, alternates: Int, through: Boolean = false, shortest: Boolean = false) = JSONObject()
         .put("locations", JSONArray().apply {
             stops.forEachIndexed { i, p ->
                 // Stops you add are breaks (you arrive there); points sampled off a saved path just steer the route.
@@ -260,7 +268,8 @@ object Router {
                     .put("use_trails", profile.useTrails)
                     .put("use_tolls", profile.useTolls)
                     .put("use_tracks", profile.useTracks)
-                    .put("use_distance", profile.useDistance),
+                    .put("use_distance", if (shortest) 1.0 else profile.useDistance)
+                    .apply { if (profile.topSpeed > 0) put("top_speed", profile.topSpeed) },
             ),
         )
         .put("units", "kilometers")
