@@ -10,6 +10,21 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import java.io.File
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.ln
+import kotlin.math.tan
 
 /**
  * MotoNav Topo: a modern vector topo map (Gaia-like look, tuned for adventure riding).
@@ -150,5 +165,112 @@ object VectorTopo {
         // Only keep tiles whose edges were built from real neighbours, or a seam would stick forever.
         if (res.complete) runCatching { save(f, mvt) }
         return if (mvt.isEmpty()) empty(req, 204) else ok(req, mvt, "application/x-protobuf", keep = res.complete)
+    }
+
+    // ---- Offline downloads (route corridor and chosen areas) ----------------------------
+    // OpenFreeMap's rule for offline use: user-started downloads of at most 3,000 tiles / 50 MB,
+    // 4 at a time, with a clear User-Agent. Elevation tiles (AWS Open Data) come along up to zoom 12,
+    // so hillshade and contours work offline too.
+
+    const val OFM_MAX_TILES = 3000
+    private const val OFM_MAX_BYTES = 50L * 1024 * 1024
+    private const val MIN_Z = 6
+    private const val MAX_Z = 14
+    private const val DEM_MAX_Z = 12
+    private val dlScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var dlJob: Job? = null
+
+    data class Tile(val z: Int, val x: Int, val y: Int)
+
+    private fun lonToX(lon: Double, z: Int) = floor((lon + 180) / 360 * (1 shl z)).toInt().coerceIn(0, (1 shl z) - 1)
+    private fun latToY(lat: Double, z: Int): Int {
+        val r = Math.toRadians(lat.coerceIn(-85.0, 85.0))
+        return floor((1 - ln(tan(r) + 1 / cos(r)) / PI) / 2 * (1 shl z)).toInt().coerceIn(0, (1 shl z) - 1)
+    }
+
+    /** Every MotoNav Topo tile in a box (west, south, east, north), zoom 6 to 14. */
+    fun tilesForBounds(w: Double, s: Double, e: Double, n: Double): List<Tile> {
+        val out = ArrayList<Tile>()
+        for (z in MIN_Z..MAX_Z) {
+            for (x in lonToX(w, z)..lonToX(e, z)) for (y in latToY(n, z)..latToY(s, z)) out += Tile(z, x, y)
+            if (out.size > OFM_MAX_TILES * 4) break
+        }
+        return out
+    }
+
+    /** MotoNav Topo tiles within [radiusM] of a route or track, in route order, zoom 6 to 14. */
+    fun tilesForCorridor(points: List<GpxPoint>, radiusM: Double = 2000.0): List<Tile> {
+        val seen = LinkedHashSet<Tile>()
+        if (points.size < 2) return emptyList()
+        val dLat = radiusM / 111_320.0
+        for (z in MIN_Z..MAX_Z) {
+            val step = minOf(40_075_016.0 * cos(Math.toRadians(points[0].lat)) / (1 shl z), radiusM)
+            for (i in 0 until points.size - 1) {
+                val a = points[i]; val b = points[i + 1]
+                val parts = maxOf(1, kotlin.math.ceil(TrackSimulator.distanceM(a, b) / step).toInt())
+                for (k in 0..parts) {
+                    val f = k.toDouble() / parts
+                    val lat = a.lat + (b.lat - a.lat) * f
+                    val lon = a.lon + (b.lon - a.lon) * f
+                    val dLon = radiusM / (111_320.0 * cos(Math.toRadians(lat)))
+                    for (x in lonToX(lon - dLon, z)..lonToX(lon + dLon, z))
+                        for (y in latToY(lat + dLat, z)..latToY(lat - dLat, z)) seen += Tile(z, x, y)
+                }
+            }
+            if (seen.size > OFM_MAX_TILES) break
+        }
+        return seen.toList()
+    }
+
+    /** The vector tile URL template from OpenFreeMap's TileJSON (saved copy first; it changes weekly). */
+    private fun template(): String? {
+        val f = File(root, "VECTOR/tilejson.json")
+        fun parse(t: String) = runCatching { org.json.JSONObject(t).getJSONArray("tiles").getString(0) }.getOrNull()
+        val live = runCatching {
+            net.newCall(Request.Builder().url(OFM_TILEJSON).header("User-Agent", USER_AGENT).build()).execute().use { r ->
+                if (r.isSuccessful) r.body?.string() else null
+            }
+        }.getOrNull()
+        if (live != null && parse(live) != null) { runCatching { save(f, live.toByteArray()) }; return parse(live) }
+        return if (f.exists()) parse(f.readText()) else null
+    }
+
+    /**
+     * Downloads the first 3,000 of [tiles] (and their elevation tiles) in the background, skipping
+     * any already saved. [done] gets the number saved, or -1 if there's no connection. One at a time:
+     * a new download replaces one still running.
+     */
+    fun download(tiles: List<Tile>, done: (Int) -> Unit) {
+        dlJob?.cancel()
+        dlJob = dlScope.launch {
+            val tpl = template() ?: run { withContext(Dispatchers.Main) { done(-1) }; return@launch }
+            val gate = Semaphore(4)
+            var bytes = 0L
+            var saved = 0
+            tiles.take(OFM_MAX_TILES).chunked(16).forEach { chunk ->
+                if (bytes > OFM_MAX_BYTES) return@forEach
+                chunk.map { t ->
+                    async {
+                        gate.withPermit {
+                            val vf = file("VECTOR", t.z, t.x, t.y)
+                            if (!(vf.exists() && vf.length() > 0)) {
+                                val url = tpl.replace("{z}", "${t.z}").replace("{x}", "${t.x}").replace("{y}", "${t.y}")
+                                runCatching {
+                                    net.newCall(Request.Builder().url(url).header("User-Agent", USER_AGENT).build()).execute().use { r ->
+                                        val b = if (r.isSuccessful) r.body?.bytes() else null
+                                        if (b != null && b.isNotEmpty()) {
+                                            save(vf, b)
+                                            synchronized(this@VectorTopo) { bytes += b.size; saved++ }
+                                        }
+                                    }
+                                }
+                            }
+                            if (t.z <= DEM_MAX_Z) demTile(t.z, t.x, t.y)  // fetched and kept if missing
+                        }
+                    }
+                }.awaitAll()
+            }
+            withContext(Dispatchers.Main) { done(saved) }
+        }
     }
 }

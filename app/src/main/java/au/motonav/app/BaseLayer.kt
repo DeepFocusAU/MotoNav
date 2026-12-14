@@ -25,7 +25,7 @@ enum class BaseLayer(
         tileUrl = "https://tiles.openfreemap.org/planet/{z}/{x}/{y}.pbf",
         maxZoom = 14,
         attribution = "© OpenStreetMap contributors · OpenMapTiles · OpenFreeMap · Terrain Tiles",
-        // Not yet: area and route downloads save the raster topo instead. Viewed ground is kept.
+        // Downloads go through VectorTopo.download (OpenFreeMap rule: 3,000 tiles / 50 MB each), not the bulk queue.
         bulkOk = false,
         bounds = doubleArrayOf(-180.0, -85.0, 180.0, 85.0),
         note = "Modern topo: dirt roads, 4WD tracks, fuel, hillshade, contours. Kept as you view it.",

@@ -615,6 +615,10 @@ fun MapScreen(
         offline.cancel(CORRIDOR_LABEL)
         corridorTiles = 0
         val t = corridorFor ?: return@LaunchedEffect
+        // MotoNav Topo: its own tiles 2 km either side (OpenFreeMap allows 3,000 per download).
+        if (layer == BaseLayer.VECTOR_TOPO) VectorTopo.download(VectorTopo.tilesForCorridor(t.points)) { saved ->
+            if (saved > 0) notify("MotoNav Topo saved for offline along the route (%,d tiles)".format(saved))
+        }
         val n = offline.enqueueCorridor(t.points, CORRIDOR_LABEL, layer)
         corridorTiles = n
         if (n > 0) notify("Saving topo maps for 5 km either side for offline use (%,d tiles)".format(n))
@@ -1645,7 +1649,7 @@ fun MapScreen(
                 org.maplibre.android.geometry.LatLngBounds.from(nw.latitude, se.longitude, se.latitude, nw.longitude)
             } else null
             val centre = m?.cameraPosition?.target
-            val choices = BaseLayer.entries.filter { it.bulkOk && (centre == null || it.covers(centre.latitude, centre.longitude)) }
+            val choices = BaseLayer.entries.filter { (it.bulkOk || it == BaseLayer.VECTOR_TOPO) && (centre == null || it.covers(centre.latitude, centre.longitude)) }
             var areaLayer by remember { mutableStateOf<BaseLayer?>(null) }
             val chosen = areaLayer?.takeIf { it in choices } ?: choices.firstOrNull { it == layer } ?: choices.firstOrNull()
             Card(
@@ -1661,12 +1665,16 @@ fun MapScreen(
                             Text(l.label, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
-                    val n = if (bounds != null && chosen != null) offline.estimateArea(bounds, chosen) else 0L
-                    val tooBig = n > OfflineMaps.MAX_AREA_TILES
+                    val vector = chosen == BaseLayer.VECTOR_TOPO
+                    val vTiles = if (vector && bounds != null) VectorTopo.tilesForBounds(bounds.longitudeWest, bounds.latitudeSouth, bounds.longitudeEast, bounds.latitudeNorth) else emptyList()
+                    val n = if (vector) vTiles.size.toLong() else if (bounds != null && chosen != null) offline.estimateArea(bounds, chosen) else 0L
+                    val tooBig = n > (if (vector) VectorTopo.OFM_MAX_TILES.toLong() else OfflineMaps.MAX_AREA_TILES)
                     Text(
                         when {
                             chosen == null -> "No downloadable topo here. The map you view is still kept for offline use."
+                            tooBig && vector -> "Too big: %,d tiles. MotoNav Topo allows 3,000 per download: zoom in.".format(n)
                             tooBig -> "Too big: %,d tiles. Zoom in to a smaller area.".format(n)
+                            vector -> "MotoNav Topo to zoom 14, with hillshade and contours: %,d tiles.".format(n)
                             else -> "Full detail to zoom ${chosen.maxZoom}: %,d tiles, about %,d MB.".format(n, n * OfflineMaps.AVG_TILE_BYTES / 1_000_000)
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -1685,9 +1693,16 @@ fun MapScreen(
                                     ?.takeIf { TrackSimulator.distanceM(it.point, centre) < 40_000 }
                                 val day = java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault()).format(java.util.Date())
                                 val name = (near?.let { "Around ${it.name}" } ?: "Map area, $day") + " · " + chosen!!.label.substringBefore(" (")
-                                offline.downloadArea(bounds, chosen, name)
                                 pickingArea = false
-                                notify("Downloading. Tap the ⬇ badge for progress.")
+                                if (vector) {
+                                    notify("Downloading MotoNav Topo for this area…")
+                                    VectorTopo.download(vTiles) { saved ->
+                                        notify(if (saved < 0) "No connection: MotoNav Topo couldn't download" else "MotoNav Topo saved for offline: $name (%,d new tiles)".format(saved))
+                                    }
+                                } else {
+                                    offline.downloadArea(bounds, chosen, name)
+                                    notify("Downloading. Tap the ⬇ badge for progress.")
+                                }
                             },
                         ) { Text("Download") }
                     }
