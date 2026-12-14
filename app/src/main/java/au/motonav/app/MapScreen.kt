@@ -481,6 +481,7 @@ fun MapScreen(
 
     // Height of the map view in px (it shrinks while the dash strip is showing).
     var mapH by remember { mutableIntStateOf(0) }
+    var lastBlankNoteMs by remember { mutableStateOf(0L) }
     // The part of the phone's navigation bar the map runs under (0 above the dash strip).
     var navInsetPx by remember { mutableIntStateOf(0) }
     // Where "me" sits when the camera follows: centred left to right and 20% up from the bottom of
@@ -525,6 +526,17 @@ fun MapScreen(
         }
     }
 
+    // Nav zoom: 16, but a raster topo isn't zoomed past its own detail, where it blurs (#34).
+    fun navZoom(): Double = if (layer == BaseLayer.VECTOR_TOPO) 16.0 else minOf(16.0, layer.maxZoom + 0.5)
+    // Raster topo turns with the map in Nav, so its labels read upside down heading south (#34).
+    var navTipShown by remember { mutableStateOf(false) }
+    LaunchedEffect(navMode, layer) {
+        if (navMode && layer != BaseLayer.VECTOR_TOPO && !navTipShown) {
+            navTipShown = true
+            notify("Tip: MotoNav Topo keeps its labels upright and sharp in Nav (Settings > Map)")
+        }
+    }
+
     // Map mode vs Nav mode, and north-up vs heading-up.
     LaunchedEffect(navMode, headingUp, style, hasLocation, simMode, followKick) {
         val m = map ?: return@LaunchedEffect
@@ -546,7 +558,7 @@ fun MapScreen(
             lc.cameraMode = CameraMode.NONE
             // Our padding first: a route fit leaves its own on the camera, which put me near the top.
             followPadding(mv).let { m.moveCamera(CameraUpdateFactory.paddingTo(it[0], it[1], it[2], it[3])) }
-            lc.setCameraMode(followMode(true, headingUp, mv), 750, 16.0, null, 0.0, null)
+            lc.setCameraMode(followMode(true, headingUp, mv), 750, navZoom(), null, 0.0, null)
         } else {
             // Leaving Nav: flat map, back out to a readable topo zoom.
             val z = minOf(cam.zoom, 14.0)
@@ -707,6 +719,25 @@ fun MapScreen(
         val f = fix
         val ahead = if (f == null) tripStops else tripStops.filter { TrackSimulator.distanceM(GpxPoint(f.latitude, f.longitude), it) > 150 }
         tripStops = ahead
+        // A saved route or track: rejoin its own path a little ahead of where you left it, rather than
+        // routing straight to its end point (#35).
+        if (route.tag == "Saved path" && f != null && ahead.isEmpty()) {
+            val here = GpxPoint(f.latitude, f.longitude)
+            val pts = route.points
+            val near = pts.indices.minByOrNull { TrackSimulator.distanceM(here, pts[it]) } ?: return@LaunchedEffect
+            var j = near
+            var acc = 0.0
+            while (j < pts.size - 1 && acc < 300) { acc += TrackSimulator.distanceM(pts[j], pts[j + 1]); j++ }
+            val rest = pts.drop(j)
+            if (rest.size >= 2 && Router.available(context)) {
+                routing = true
+                runCatching { Router.followPath(context, here, rest, route.profile) }
+                    .onSuccess { activeRoute = it; say("Rejoining your route", "reroute") }
+                    .onFailure { notify(Router.friendlyError(it)) }
+                routing = false
+                return@LaunchedEffect
+            }
+        }
         route.points.lastOrNull()?.let { startRoute(LatLng(it.lat, it.lon), route.profile, reroute = true, via = ahead) }
     }
 
@@ -746,6 +777,10 @@ fun MapScreen(
         val showDash = dashStrip == true
         val leftRowDp = 12 + (BUTTON_SIZE.value + 8) * (if (simEnabled) 3 else 2) - 8
         val dashFits = screenWidth.value - leftRowDp - 8 >= 12 + BUTTON_SIZE.value * 2 + 8
+        // SIM ride card and play bar: clear of the right-hand buttons; in Nav they keep to the left half,
+        // so the arrow (centred, low on the map) is never behind them.
+        val simCardEnd = maxOf(12.dp + (BUTTON_SIZE + 8.dp) * (if (showDash && !dashFits) 2 else 1),
+            if (navMode) screenWidth / 2 + 24.dp else 0.dp)
         // Height of the bottom-left column (My tracks, plus Settings under it unless the screen is short).
         // Controls under the top bar move down while the turn-by-turn banner is showing.
         val top = 12.dp  // the Nav panel sits beside the compass, so nothing needs to move down
@@ -837,6 +872,22 @@ fun MapScreen(
                                     .putFloat("cam_zoom", m.cameraPosition.zoom.toFloat()).apply()
                             }
                             metersPerPixel = m.projection.getMetersPerPixelAtLatitude(m.cameraPosition.target?.latitude ?: 0.0)
+                            // No signal and nothing saved here: say so, rather than a blank map (#34).
+                            val lyr = currentLayer.value
+                            if (lyr != BaseLayer.VECTOR_TOPO && System.currentTimeMillis() - lastBlankNoteMs > 60_000 &&
+                                !PlaceSearch.online(context)) {
+                                m.cameraPosition.target?.let { t ->
+                                    val z = minOf(m.cameraPosition.zoom.toInt(), lyr.maxZoom)
+                                    val n = 1 shl z
+                                    val x = ((t.longitude + 180) / 360 * n).toInt().coerceIn(0, n - 1)
+                                    val lr = Math.toRadians(t.latitude)
+                                    val y = ((1 - Math.log(Math.tan(lr) + 1 / Math.cos(lr)) / Math.PI) / 2 * n).toInt().coerceIn(0, n - 1)
+                                    if (!TileStore.has(lyr, z, x, y)) {
+                                        lastBlankNoteMs = System.currentTimeMillis()
+                                        notify("No saved map here at this zoom. It loads when you're back online.")
+                                    }
+                                }
+                            }
                             if (currentLayer.value.bulkOk && m.cameraPosition.zoom >= 9) {
                                 offline.enqueueView(m.projection.visibleRegion.latLngBounds, currentLayer.value, m.cameraPosition.zoom.toInt())
                             }
@@ -1136,7 +1187,7 @@ fun MapScreen(
                                     it.cameraMode = CameraMode.NONE
                                     followPadding(moving).let { p -> map?.moveCamera(CameraUpdateFactory.paddingTo(p[0], p[1], p[2], p[3])) }
                                     it.setCameraMode(followMode(navMode, headingUp, moving), 600,
-                                        if (navMode) 16.0 else null, null, if (navMode) 0.0 else null, null)
+                                        if (navMode) navZoom() else null, null, if (navMode) 0.0 else null, null)
                                 }
                             }
                         } else {
@@ -1240,7 +1291,7 @@ fun MapScreen(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .navigationBarsPadding()
-                    .padding(start = 12.dp, end = 12.dp + (BUTTON_SIZE + 8.dp) * (if (showDash && !dashFits) 2 else 1), bottom = BUTTON_SIZE + 80.dp),
+                    .padding(start = 12.dp, end = simCardEnd, bottom = BUTTON_SIZE + 80.dp),
                 shape = RoundedCornerShape(28.dp),
                 shadowElevation = 4.dp,
                 color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -1289,7 +1340,7 @@ fun MapScreen(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .navigationBarsPadding()
-                    .padding(start = 12.dp, end = 12.dp + (BUTTON_SIZE + 8.dp) * (if (showDash && !dashFits) 2 else 1), bottom = BUTTON_SIZE + 20.dp)
+                    .padding(start = 12.dp, end = simCardEnd, bottom = BUTTON_SIZE + 20.dp)
                     .fillMaxWidth(),
                 shape = RoundedCornerShape(10.dp),
                 color = Color.White.copy(alpha = 0.85f),

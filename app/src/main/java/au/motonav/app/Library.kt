@@ -78,6 +78,10 @@ class Library(private val ctx: Context) {
             ?.let { throw AlreadyImported(it) }
         val data = runCatching { GpxParser.parse(bytes.inputStream()) }.getOrElse { error("Not a GPX file") }
         if (data.tracks.isEmpty() && data.waypoints.isEmpty()) error("No tracks or waypoints in it")
+        // The same ride saved or shared again (another app can rewrite the file, e.g. new timestamps or
+        // metadata): the same track points mean the same thing, so no second copy (#28).
+        val sig = data.signature()
+        if (sig != null) items.firstOrNull { it.kind == kind && it.data.signature() == sig }?.let { throw AlreadyImported(it) }
         val id = UUID.randomUUID().toString()
         File(dir, "$id.gpx").writeBytes(bytes)
         val name = data.name.ifBlank { fallbackName ?: data.tracks.firstOrNull()?.name ?: "GPX" }
@@ -206,4 +210,16 @@ fun List<LibraryItem>.visibleGpx(): GpxData? {
 }
 
 /** Thrown when a GPX file is already in the library. */
+/** What a GPX holds, ignoring names, times and metadata: track point counts plus first, middle and last points
+ *  (to 5 decimals, about 1 m), and waypoint positions. Null when it holds nothing to compare. */
+private fun GpxData.signature(): String? {
+    fun p(g: GpxPoint) = "%.5f,%.5f".format(java.util.Locale.US, g.lat, g.lon)
+    val t = tracks.filter { it.points.isNotEmpty() }.joinToString("|") { tr ->
+        val pts = tr.points
+        "${pts.size}:${p(pts.first())}:${p(pts[pts.size / 2])}:${p(pts.last())}"
+    }
+    val w = waypoints.joinToString("|") { p(it.point) }
+    return if (t.isEmpty() && w.isEmpty()) null else "$t#$w"
+}
+
 class AlreadyImported(val item: LibraryItem) : Exception("Already in My tracks: ${item.name}")
