@@ -6,8 +6,11 @@
   SHA-256: 37:1A:00:DC:05:33:B3:72:1A:7E:EB:40:E8:41:9E:70:79:9D:2B:0A:0F:2C:1D:80:69:31:65:F7:CE:C4:AD:75
 -->
 <network-security-config>
-    <!-- Other Australian government map servers may use the same newer root, so add it for all hosts. -->
-    <base-config cleartextTrafficPermitted="false">
+    <!-- Other Australian government map servers may use the same newer root, so add it for all hosts.
+         Cleartext (http) is allowed because the bike-tracker bridge is a plain-http service on the
+         user's own LAN at an address they type in Settings, and Android can't match that by CIDR.
+         All of MotoNav's own servers (map tiles, search, routing) are https and unaffected. -->
+    <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
             <certificates src="@raw/digicert_tls_rsa4096_root_g5" />
