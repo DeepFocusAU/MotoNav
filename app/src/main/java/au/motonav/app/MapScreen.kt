@@ -180,6 +180,9 @@ fun MapScreen(
     var fuelRangeKm by remember { mutableStateOf(prefs.getInt("fuel_range_km", 250)) }
     var editFuelRange by remember { mutableStateOf(false) }
     var searchPins by remember { mutableStateOf<List<SearchResult>>(emptyList()) }
+    var trackerFix by remember { mutableStateOf<Tracker.Fix?>(null) }
+    var trackerOn by remember { mutableStateOf(Tracker.enabled(context)) }
+    var trackerUrl by remember { mutableStateOf(Tracker.url(context)) }
     var searchPinsLabel by remember { mutableStateOf("") }
     // Stops still ahead on the route being ridden (for rerouting), and its destination.
     var tripStops by remember { mutableStateOf<List<GpxPoint>>(emptyList()) }
@@ -658,6 +661,19 @@ fun MapScreen(
         style?.showPin(p?.lat, p?.lon)
     }
 
+    // Poll the external tracker (find-my-bike beacon) while it's switched on.
+    LaunchedEffect(trackerOn, trackerUrl) {
+        if (!trackerOn) { trackerFix = null; return@LaunchedEffect }
+        while (true) {
+            trackerFix = Tracker.fetch(context)
+            kotlinx.coroutines.delay(45_000)
+        }
+    }
+    LaunchedEffect(style, trackerFix) {
+        val t = trackerFix
+        style?.showTracker(t?.lat, t?.lon, t?.let { "${it.name} · ${Tracker.ago(it.timeMs)}" })
+    }
+
     // Draw the active route, or the option picked while planning; other options in grey; dirt dashed brown.
     LaunchedEffect(style, activeRoute, plan) {
         val s = style ?: return@LaunchedEffect
@@ -820,6 +836,13 @@ fun MapScreen(
                             val pt: PointF = m.projection.toScreenLocation(latLng)
                             val near = android.graphics.RectF(pt.x - 40, pt.y - 40, pt.x + 40, pt.y + 40)
                             // A search result dot: its card.
+                            m.queryRenderedFeatures(near, TRACKER_LAYER).firstOrNull()?.let {
+                                trackerFix?.let { t ->
+                                    place = PlaceInfo(t.name, "Tracker, last seen ${Tracker.ago(t.timeMs)}",
+                                        t.lat, t.lon, isPin = false, kind = PlaceKind.WAYPOINT)
+                                    return@addOnMapClickListener true
+                                }
+                            }
                             m.queryRenderedFeatures(near, SEARCH_PIN_LAYER).firstOrNull()?.let { f ->
                                 val r = searchPinsState.value.getOrNull(f.getNumberProperty("idx")?.toInt() ?: -1)
                                 if (r != null) {
@@ -1914,6 +1937,12 @@ fun MapScreen(
                 onOffline = { showOffline = true },
                 onDownloadArea = { showSettings = false; pickingArea = true },
                 onImport = { openGpx.launch(gpxTypes) },
+                trackerOn = trackerOn,
+                trackerUrl = trackerUrl,
+                onTracker = { on, u ->
+                    Tracker.setUrl(context, u); Tracker.setEnabled(context, on)
+                    trackerUrl = Tracker.url(context); trackerOn = Tracker.enabled(context)
+                },
                 version = BuildConfig.VERSION_NAME,
                 onClose = { showSettings = false },
             )

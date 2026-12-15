@@ -142,6 +142,36 @@ fun Style.showRoute(points: List<GpxPoint>?) {
     }
 }
 
+const val TRACKER_LAYER = "tracker-dot"
+
+/** An external tracker tag (find-my-bike beacon), drawn as a purple dot with a label. null clears it. */
+fun Style.showTracker(lat: Double?, lon: Double?, label: String?) {
+    val fc = if (lat != null && lon != null)
+        FeatureCollection.fromFeature(Feature.fromGeometry(Point.fromLngLat(lon, lat)).apply {
+            addStringProperty("name", label ?: "Tracker")
+        })
+    else FeatureCollection.fromFeatures(emptyList())
+    val src = getSourceAs<GeoJsonSource>("tracker")
+    if (src != null) { src.setGeoJson(fc); return }
+    addSource(GeoJsonSource("tracker", fc))
+    addOverlay(CircleLayer(TRACKER_LAYER, "tracker").withProperties(
+        PropertyFactory.circleRadius(9f),
+        PropertyFactory.circleColor("#8e24aa"),
+        PropertyFactory.circleStrokeColor("#ffffff"),
+        PropertyFactory.circleStrokeWidth(3f),
+    ))
+    addOverlay(SymbolLayer("tracker-label", "tracker").withProperties(
+        PropertyFactory.textField(Expression.get("name")),
+        PropertyFactory.textFont(arrayOf("Noto Sans Bold")),
+        PropertyFactory.textSize(11f),
+        PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
+        PropertyFactory.textOffset(arrayOf(0f, 0.9f)),
+        PropertyFactory.textColor("#8e24aa"),
+        PropertyFactory.textHaloColor("#ffffff"),
+        PropertyFactory.textHaloWidth(1.6f),
+    ))
+}
+
 /** A dropped pin (long-press), drawn as a red dot with a white ring. Pass null to clear it. */
 fun Style.showPin(lat: Double?, lon: Double?) {
     val fc = if (lat != null && lon != null) FeatureCollection.fromFeature(Feature.fromGeometry(Point.fromLngLat(lon, lat)))

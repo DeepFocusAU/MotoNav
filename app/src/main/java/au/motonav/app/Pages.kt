@@ -424,9 +424,13 @@ fun SettingsPage(
     onOffline: () -> Unit,
     onDownloadArea: () -> Unit,
     onImport: () -> Unit,
+    trackerOn: Boolean = false,
+    trackerUrl: String = "",
+    onTracker: (Boolean, String) -> Unit = { _, _ -> },
     version: String,
     onClose: () -> Unit,
 ) {
+    var trackUrl by remember(trackerUrl) { mutableStateOf(trackerUrl) }
     FullScreenPage(title = "Settings", onClose = onClose) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
             Section("Map")
@@ -481,6 +485,29 @@ fun SettingsPage(
                 }
                 Switch(checked = recording, onCheckedChange = onRecording)
             }
+
+            Section("Bike tracker")
+            Row(
+                Modifier.fillMaxWidth().clickable { onTracker(!trackerOn, trackUrl) }.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Show tracker on map", style = MaterialTheme.typography.bodyLarge)
+                    Text("Reads a find-my-bike beacon's location from your Haystack bridge and marks it in purple. Off: nothing is fetched.", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(checked = trackerOn, onCheckedChange = { onTracker(it, trackUrl) })
+            }
+            OutlinedTextField(
+                value = trackUrl,
+                onValueChange = { trackUrl = it },
+                label = { Text("Tracker URL") },
+                placeholder = { Text("http://192.168.1.126:6177/tracker") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                trailingIcon = {
+                    TextButton(onClick = { onTracker(trackerOn, trackUrl) }) { Text("Save") }
+                },
+            )
 
             Section("Offline maps")
             Row(
