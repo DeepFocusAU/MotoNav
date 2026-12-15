@@ -503,11 +503,16 @@ fun SettingsPage(
                 label = { Text("Tracker URL") },
                 placeholder = { Text("http://192.168.1.126:6177/tracker") },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { onTracker(trackerOn, trackUrl) }),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                trailingIcon = {
-                    TextButton(onClick = { onTracker(trackerOn, trackUrl) }) { Text("Save") }
-                },
             )
+            Button(
+                // When it's off, saving a URL also turns it on; when on, just save the URL.
+                onClick = { onTracker(trackerOn || trackUrl.isNotBlank(), trackUrl) },
+                enabled = trackUrl.isNotBlank(),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            ) { Text(if (trackerOn) "Save tracker URL" else "Save and turn on") }
 
             Section("Offline maps")
             Row(
