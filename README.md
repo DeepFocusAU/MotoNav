@@ -28,7 +28,11 @@ Status: **in daily testing** (0.14.x) on a Samsung Galaxy Note 10 (320 x 676 dp 
 
 ## Install on your phone
 
-CI artifact storage is full, so build locally for now: `./gradlew assembleDebug`, then `adb install -r app/build/outputs/apk/debug/app-debug.apk`. Offline routing needs the Valhalla `tiles.tar` for Australia on the phone.
+Download the latest signed APK from the [Releases page](https://github.com/DeepFocusAU/motonav/releases), copy it to your Android phone, and open it to install (you'll need to allow "install unknown apps" for your browser or file manager). Phones only, 64-bit ARM, Android 8+.
+
+Offline routing needs the Valhalla `tiles.tar` for Australia on the phone; map tiles download as you view them or over an area you pick in the app.
+
+Prefer to build it yourself? See [Build locally](#build-locally).
 
 ## Build locally
 
