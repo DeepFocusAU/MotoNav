@@ -65,4 +65,8 @@ Android Studio (Ladybug or newer) or `./gradlew assembleDebug` with JDK 17 and t
 
 ## Licence
 
-To be decided (GPLv3 or Apache 2.0).
+MotoNav is free software under the **GNU General Public License v3.0** — see [LICENSE](LICENSE).
+You may use, study, share and modify it; if you distribute a modified version, it must also be
+open source under the GPLv3.
+
+Map data and tiles are © their respective providers under their own terms (see Data attribution).
