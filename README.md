@@ -26,6 +26,14 @@ Status: **in daily testing** (0.14.x) on a Samsung Galaxy Note 10 (320 x 676 dp 
 - Sends the next turn to the dash's Main page, and follows the dash's low-power mode.
 - Keeps the dash's screen brightness (night dimming included) when the strip is hidden, so the full-screen map doesn't jump brighter.
 
+## Screenshots
+
+| Map | Turn-by-turn | Map layers |
+|---|---|---|
+| ![Map](docs/screenshots/map.png) | ![Turn-by-turn navigation](docs/screenshots/nav.png) | ![Map layers in Settings](docs/screenshots/settings.png) |
+
+*On a Samsung Galaxy Note 10 (320 x 676 dp).*
+
 ## Install on your phone
 
 Download the latest signed APK from the [Releases page](https://github.com/DeepFocusAU/motonav/releases), copy it to your Android phone, and open it to install (you'll need to allow "install unknown apps" for your browser or file manager). Phones only, 64-bit ARM, Android 8+.
