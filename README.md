@@ -32,11 +32,11 @@ Status: **in daily testing** (0.14.x) on a Samsung Galaxy Note 10 (320 x 676 dp 
 |---|---|---|
 | ![Map](docs/screenshots/map.png) | ![Turn-by-turn navigation](docs/screenshots/nav.png) | ![Map layers in Settings](docs/screenshots/settings.png) |
 
-**With [MotoDash](https://github.com/DeepFocusAU/MotoDash):** MotoNav runs full-screen above the dash's tacho strip.
+**With [MotoDash](https://github.com/DeepFocusAU/MotoDash):** the full dash on the left, and MotoNav running full-screen above MotoDash's tacho strip on the right.
 
-![MotoNav above the MotoDash tacho strip (simulated)](docs/screenshots/mini-dash.png)
+![MotoDash and MotoNav side by side (simulated)](docs/screenshots/motodash-and-motonav.png)
 
-*On a Samsung Galaxy Note 10 (320 x 676 dp). Dash figures above are from the simulator.*
+*On a Samsung Galaxy Note 10 (320 x 676 dp). Dash figures are from the simulator.*
 
 ## Install on your phone
 
