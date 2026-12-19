@@ -1088,15 +1088,16 @@ fun MapScreen(
                                 .format(java.util.Date(System.currentTimeMillis() + (remainingSec * 1000).toLong()))
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    "%.0f km · %s".format(p.remainingM / 1000, formatDuration(remainingSec).replace(" min", "m").replace(" h ", "h ")),
-                                    style = MaterialTheme.typography.labelMedium,
+                                    // Compact ("1h15m", "53m") so an over-an-hour trip still fits beside the arrival time.
+                                    "%.0f km · %s".format(p.remainingM / 1000, formatDuration(remainingSec).replace(" min", "m").replace(" h ", "h")),
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = Color.White.copy(alpha = 0.9f),
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false),
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text(arrive, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text(arrive, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1)
                             }
                         }
                     }
