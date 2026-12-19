@@ -1067,7 +1067,7 @@ fun MapScreen(
                 Row(Modifier.padding(start = 10.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     val arrived = progress?.let { it.remainingM < 60 } == true || (simMode && simulator?.finished == true)
                     val nm = nextManeuver.takeIf { !arrived }
-                    nm?.let { TurnArrow(it.second.type, Color.White, size = 48.dp); Spacer(Modifier.width(10.dp)) }
+                    nm?.let { TurnArrow(it.second.type, Color.White, size = 44.dp); Spacer(Modifier.width(8.dp)) }
                     Column(Modifier.weight(1f)) {
                         Text(
                             if (arrived) "Arrived" else nm?.let { if (it.second.verbal.isBlank()) formatDistance(progress?.remainingM ?: it.third) else formatDistance(it.third) } ?: "%.1f km".format(r.lengthKm),
@@ -1092,6 +1092,7 @@ fun MapScreen(
                                     style = MaterialTheme.typography.labelMedium,
                                     color = Color.White.copy(alpha = 0.9f),
                                     maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false),
                                 )
                                 Spacer(Modifier.width(6.dp))
@@ -1099,16 +1100,20 @@ fun MapScreen(
                             }
                         }
                     }
-                    SignalBars(
-                        cellLevel,
-                        modifier = Modifier.padding(end = 4.dp).size(width = 22.dp, height = 16.dp),
-                        on = Color.White,
-                        off = Color.White.copy(alpha = 0.35f),
-                    )
-                    androidx.compose.material3.IconButton(
-                        onClick = { confirmEnd = true },
-                        modifier = Modifier.size(36.dp),
-                    ) { Icon(Icons.Rounded.Close, contentDescription = "End route", tint = Color.White) }
+                    // Coverage bars and the end-route X share one narrow lane on the right (bars above the X),
+                    // so they don't eat into the text column and hide the distance/time (regression in 0.18.0).
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        SignalBars(
+                            cellLevel,
+                            modifier = Modifier.padding(top = 2.dp, bottom = 2.dp).size(width = 22.dp, height = 15.dp),
+                            on = Color.White,
+                            off = Color.White.copy(alpha = 0.35f),
+                        )
+                        androidx.compose.material3.IconButton(
+                            onClick = { confirmEnd = true },
+                            modifier = Modifier.size(36.dp),
+                        ) { Icon(Icons.Rounded.Close, contentDescription = "End route", tint = Color.White) }
+                    }
                 }
             }
         }
