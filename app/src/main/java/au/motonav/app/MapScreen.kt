@@ -245,6 +245,9 @@ fun MapScreen(
     var showSimSettings by remember { mutableStateOf(false) }
     var simBarVisible by remember { mutableStateOf(true) }
 
+    // The phone's own mobile-coverage level (0..4 bars, -1 no service), shown at the top of the map.
+    val cellLevel by rememberCellLevel()
+
     // Voice prompts.
     val announced = remember(activeRoute) { mutableSetOf<String>() }
 
@@ -768,6 +771,35 @@ fun MapScreen(
         route.points.lastOrNull()?.let { startRoute(LatLng(it.lat, it.lon), route.profile, reroute = true, via = ahead) }
     }
 
+    // Wrong way: still near the route line but driving the opposite way along it (e.g. a missed turn
+    // followed by carrying on, or setting off backwards). offTrackM stays small here, so the off-route
+    // check above won't catch it. Only for routes to a destination, not followed/out-and-back tracks.
+    val wrongWay = run {
+        val r = route; val p = progress; val f = fix
+        when {
+            r == null || p == null || f == null || routing -> false
+            r.tag == "Saved path" -> false                       // out-and-back tracks go "backwards" by design
+            !f.hasBearing() || f.speed < 2.5f -> false            // need a real GPS course and real movement (>9 km/h)
+            p.remainingM < 150 || p.offTrackM > OFF_TRACK_M -> false  // near the end, or already handled as off-route
+            else -> {
+                val seg = p.segment.coerceIn(1, r.points.size - 1)
+                val routeBrg = TrackSimulator.bearingDeg(r.points[seg - 1], r.points[seg])
+                val delta = ((f.bearing.toDouble() - routeBrg + 540.0) % 360.0) - 180.0
+                Math.abs(delta) > 110.0
+            }
+        }
+    }
+    LaunchedEffect(wrongWay, route) {
+        if (route == null || !wrongWay || routing) return@LaunchedEffect
+        delay(9000)  // still heading the wrong way after 9 s: route afresh to the destination
+        say("Rerouting", "wrongway")
+        val f = fix
+        val ahead = if (f == null) tripStops
+            else tripStops.filter { TrackSimulator.distanceM(GpxPoint(f.latitude, f.longitude), it) > 150 }
+        tripStops = ahead
+        route.points.lastOrNull()?.let { startRoute(LatLng(it.lat, it.lon), route.profile, reroute = true, via = ahead) }
+    }
+
     // Simulator clock: 4 fixes a second while playing.
     LaunchedEffect(simMode, simRunning, simulator) {
         val sim = simulator ?: return@LaunchedEffect
@@ -1028,25 +1060,25 @@ fun MapScreen(
                     .statusBarsPadding()
                     .padding(start = 8.dp, top = 8.dp, end = 12.dp + BUTTON_SIZE + 8.dp)
                     .fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = Color(0xFF0D47A1).copy(alpha = 0.72f),
                 contentColor = Color.White,
             ) {
-                Row(Modifier.padding(start = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(start = 10.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     val arrived = progress?.let { it.remainingM < 60 } == true || (simMode && simulator?.finished == true)
                     val nm = nextManeuver.takeIf { !arrived }
-                    nm?.let { TurnArrow(it.second.type, Color.White, size = 36.dp); Spacer(Modifier.width(8.dp)) }
+                    nm?.let { TurnArrow(it.second.type, Color.White, size = 48.dp); Spacer(Modifier.width(10.dp)) }
                     Column(Modifier.weight(1f)) {
                         Text(
                             if (arrived) "Arrived" else nm?.let { if (it.second.verbal.isBlank()) formatDistance(progress?.remainingM ?: it.third) else formatDistance(it.third) } ?: "%.1f km".format(r.lengthKm),
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
-                            lineHeight = 24.sp,
+                            lineHeight = 30.sp,
                         )
                         Text(
                             if (arrived) "You've reached your destination" else nm?.second?.instruction ?: "Head to the route",
-                            style = MaterialTheme.typography.bodyMedium,
-                            lineHeight = 17.sp,
+                            style = MaterialTheme.typography.titleMedium,
+                            lineHeight = 21.sp,
                             maxLines = 2,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         )
@@ -1067,11 +1099,39 @@ fun MapScreen(
                             }
                         }
                     }
+                    SignalBars(
+                        cellLevel,
+                        modifier = Modifier.padding(end = 4.dp).size(width = 22.dp, height = 16.dp),
+                        on = Color.White,
+                        off = Color.White.copy(alpha = 0.35f),
+                    )
                     androidx.compose.material3.IconButton(
                         onClick = { confirmEnd = true },
                         modifier = Modifier.size(36.dp),
                     ) { Icon(Icons.Rounded.Close, contentDescription = "End route", tint = Color.White) }
                 }
+            }
+        }
+
+        // Mobile coverage bars, top centre, on a translucent dark pill. During navigation the bars sit
+        // in the turn-by-turn banner instead, so this is shown only when that banner is hidden.
+        if (!(navMode && activeRoute != null)) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = top),
+                shape = RoundedCornerShape(10.dp),
+                color = Color.Black.copy(alpha = 0.35f),
+            ) {
+                SignalBars(
+                    cellLevel,
+                    modifier = Modifier
+                        .padding(horizontal = 9.dp, vertical = 7.dp)
+                        .size(width = 24.dp, height = 16.dp),
+                    on = Color.White,
+                    off = Color.White.copy(alpha = 0.4f),
+                )
             }
         }
 
