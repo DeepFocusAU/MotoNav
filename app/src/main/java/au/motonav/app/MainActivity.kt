@@ -61,6 +61,31 @@ class MainActivity : ComponentActivity() {
         override fun onReceive(context: Context, intent: Intent) = DashNav.resend(context)
     }
 
+    /**
+     * Handlebar remote: route hardware key events (from a BLE remote seen as a keyboard/media device)
+     * to the map. When enabled, matched keys are consumed so the wheel's volume keys zoom the map
+     * without touching the phone's volume. This runs only while MotoNav has key focus, which includes
+     * when it is the full-screen map under MotoDash's tacho strip.
+     */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val code = event.keyCode
+        if (RemoteBus.learning) {
+            // Capture any key (other than system Back) for remapping, and swallow it.
+            if (event.action == android.view.KeyEvent.ACTION_DOWN && code != android.view.KeyEvent.KEYCODE_BACK) {
+                RemoteBus.learnCode.tryEmit(code)
+            }
+            return code != android.view.KeyEvent.KEYCODE_BACK
+        }
+        if (RemoteConfig.enabled(this)) {
+            val input = RemoteConfig.inputFor(this, code)
+            if (input != null) {
+                if (event.action == android.view.KeyEvent.ACTION_DOWN) RemoteBus.events.tryEmit(input)
+                return true  // consume down and up, so volume keys never change the phone volume
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     @OptIn(ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

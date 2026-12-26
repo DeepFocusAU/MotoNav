@@ -427,6 +427,10 @@ fun SettingsPage(
     trackerOn: Boolean = false,
     trackerUrl: String = "",
     onTracker: (Boolean, String) -> Unit = { _, _ -> },
+    remoteOn: Boolean = false,
+    onRemoteEnabled: (Boolean) -> Unit = {},
+    onRemoteLearn: () -> Unit = {},
+    onRemoteReset: () -> Unit = {},
     version: String,
     onClose: () -> Unit,
 ) {
@@ -513,6 +517,28 @@ fun SettingsPage(
                 enabled = trackUrl.isNotBlank(),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             ) { Text(if (trackerOn) "Save tracker URL" else "Save and turn on") }
+
+            Section("Handlebar remote")
+            Row(
+                Modifier.fillMaxWidth().clickable { onRemoteEnabled(!remoteOn) }.padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Bluetooth bar remote", style = MaterialTheme.typography.bodyLarge)
+                    Text("Wheel zooms, push recentres, Back shows the whole route, Next drops a waypoint. The wheel's volume keys won't change the phone volume.", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(checked = remoteOn, onCheckedChange = onRemoteEnabled)
+            }
+            Button(
+                onClick = onRemoteLearn,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            ) { Text("Set up buttons") }
+            Row(
+                Modifier.fillMaxWidth().clickable(onClick = onRemoteReset).padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Reset buttons to defaults", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+            }
 
             Section("Offline maps")
             Row(

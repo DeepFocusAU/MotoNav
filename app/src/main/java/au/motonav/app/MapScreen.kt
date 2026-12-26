@@ -248,6 +248,11 @@ fun MapScreen(
     // The phone's own mobile-coverage level (0..4 bars, -1 no service), shown at the top of the map.
     val cellLevel by rememberCellLevel()
 
+    // Handlebar remote: route overview toggle (Back button) and the "learn buttons" step (Settings).
+    var routeOverview by remember { mutableStateOf(false) }
+    var remoteOn by remember { mutableStateOf(RemoteConfig.enabled(context)) }
+    var remoteLearnStep by remember { mutableStateOf<Int?>(null) }
+
     // Voice prompts.
     val announced = remember(activeRoute) { mutableSetOf<String>() }
 
@@ -825,6 +830,75 @@ fun MapScreen(
         simRunning = false
     }
 
+    // Handlebar remote actions (shared by the on-screen buttons and the remote).
+    fun remoteZoom(dz: Double) {
+        val lc = map?.locationComponent
+        if (lc != null && lc.isLocationComponentActivated && lc.cameraMode != CameraMode.NONE) {
+            lc.zoomWhileTracking((map!!.cameraPosition.zoom + dz).coerceIn(3.0, 18.0), 250)
+        } else {
+            map?.animateCamera(CameraUpdateFactory.zoomBy(dz), 250)
+        }
+    }
+    fun recenterFollow() {
+        routeOverview = false
+        map?.locationComponent?.let {
+            if (it.isLocationComponentActivated) {
+                it.cameraMode = CameraMode.NONE
+                followPadding(moving).let { p -> map?.moveCamera(CameraUpdateFactory.paddingTo(p[0], p[1], p[2], p[3])) }
+                it.setCameraMode(followMode(navMode, headingUp, moving), 600,
+                    if (navMode) navZoom() else null, null, if (navMode) 0.0 else null, null)
+            }
+        }
+    }
+    // Back on the remote: fit the whole active route on screen, then resume following on the next press.
+    fun routeOverviewToggle() {
+        val r = activeRoute
+        if (r == null) { recenterFollow(); return }
+        routeOverview = !routeOverview
+        if (routeOverview) {
+            map?.locationComponent?.let { if (it.isLocationComponentActivated) it.cameraMode = CameraMode.NONE }
+            zoomTarget = GpxData("", listOf(r.track), emptyList())
+        } else recenterFollow()
+    }
+    // Next on the remote: drop a waypoint at the current position (no dialog, for use while riding).
+    fun markWaypoint() {
+        val f = fix ?: map?.cameraPosition?.target?.let { Location("remote").apply { latitude = it.latitude; longitude = it.longitude } }
+        if (f == null) { notify("No position yet"); return }
+        val n = (items.firstOrNull { it.id == Library.PLACES_ID }?.data?.waypoints?.size ?: 0) + 1
+        val name = "Waypoint $n"
+        items = library.addWaypoint(items, GpxWaypoint(GpxPoint(f.latitude, f.longitude), name, ""))
+        notify("$name saved to My tracks")
+    }
+    LaunchedEffect(Unit) {
+        RemoteBus.events.collect { input ->
+            when (input) {
+                RemoteInput.SCROLL_UP -> remoteZoom(1.0)
+                RemoteInput.SCROLL_DOWN -> remoteZoom(-1.0)
+                RemoteInput.PUSH -> recenterFollow()
+                RemoteInput.BACK -> routeOverviewToggle()
+                RemoteInput.NEXT -> markWaypoint()
+            }
+        }
+    }
+    // Learn flow: capture a key for each control in turn (SCROLL_UP, SCROLL_DOWN, PUSH, BACK, NEXT).
+    LaunchedEffect(remoteLearnStep != null) {
+        if (remoteLearnStep == null) { RemoteBus.learning = false; return@LaunchedEffect }
+        RemoteBus.learning = true
+        RemoteBus.learnCode.collect { code ->
+            val step = remoteLearnStep ?: return@collect
+            val input = RemoteInput.entries[step]
+            RemoteConfig.setCode(context, input, code)
+            if (step + 1 < RemoteInput.entries.size) {
+                remoteLearnStep = step + 1
+            } else {
+                remoteLearnStep = null
+                RemoteBus.learning = false
+                if (!remoteOn) { remoteOn = true; RemoteConfig.setEnabled(context, true) }
+                notify("Handlebar remote buttons set")
+            }
+        }
+    }
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // Scale touch targets for wider screens; the Note 10 (412 dp wide) uses the base size.
         val fabSize = if (maxWidth > 600.dp) 72.dp else 64.dp
@@ -1254,17 +1328,9 @@ fun MapScreen(
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            // Zoom works in Nav too: it zooms while still following you.
-            fun zoom(dz: Double) {
-                val lc = map?.locationComponent
-                if (lc != null && lc.isLocationComponentActivated && lc.cameraMode != CameraMode.NONE) {
-                    lc.zoomWhileTracking((map!!.cameraPosition.zoom + dz).coerceIn(3.0, 18.0), 250)
-                } else {
-                    map?.animateCamera(CameraUpdateFactory.zoomBy(dz), 250)
-                }
-            }
-            RoundButton(onClick = { zoom(1.0) }, label = "Zoom in") { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(ICON_SIZE)) }
-            RoundButton(onClick = { zoom(-1.0) }, label = "Zoom out") { Icon(Icons.Rounded.Remove, contentDescription = null, modifier = Modifier.size(ICON_SIZE)) }
+            // Zoom works in Nav too: it zooms while still following you. (Shared with the handlebar remote.)
+            RoundButton(onClick = { remoteZoom(1.0) }, label = "Zoom in") { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(ICON_SIZE)) }
+            RoundButton(onClick = { remoteZoom(-1.0) }, label = "Zoom out") { Icon(Icons.Rounded.Remove, contentDescription = null, modifier = Modifier.size(ICON_SIZE)) }
             val modeButton: @Composable () -> Unit = {
                 RoundButton(
                     onClick = { navMode = !navMode },
@@ -1699,6 +1765,30 @@ fun MapScreen(
                 onCancel = { saveWptAt = null },
             )
         }
+
+        // Handlebar remote: guided "learn the buttons" capture, one control at a time.
+        remoteLearnStep?.let { step ->
+            val prompts = listOf(
+                "Scroll the wheel UP (zoom in)",
+                "Scroll the wheel DOWN (zoom out)",
+                "Press the wheel IN (recentre)",
+                "Press the BACK button (route overview)",
+                "Press the NEXT button (drop a waypoint)",
+            )
+            AlertDialog(
+                onDismissRequest = { remoteLearnStep = null },
+                title = { Text("Set up handlebar remote") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Step ${step + 1} of ${prompts.size}", style = MaterialTheme.typography.labelMedium)
+                        Text(prompts[step], style = MaterialTheme.typography.titleMedium)
+                        Text("Press that control on your remote now. Pair the remote to the phone first.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                },
+                confirmButton = { TextButton(onClick = { remoteLearnStep = null }) { Text("Cancel") } },
+            )
+        }
         if (saveRouteOpen) (plan?.chosen ?: activeRoute)?.let { r ->
             NameDialog(
                 title = "Save route",
@@ -2009,6 +2099,10 @@ fun MapScreen(
                     Tracker.setUrl(context, u); Tracker.setEnabled(context, on)
                     trackerUrl = Tracker.url(context); trackerOn = Tracker.enabled(context)
                 },
+                remoteOn = remoteOn,
+                onRemoteEnabled = { on -> remoteOn = on; RemoteConfig.setEnabled(context, on) },
+                onRemoteLearn = { showSettings = false; remoteLearnStep = 0 },
+                onRemoteReset = { RemoteConfig.resetCodes(context); notify("Remote buttons reset to defaults") },
                 version = BuildConfig.VERSION_NAME,
                 onClose = { showSettings = false },
             )
