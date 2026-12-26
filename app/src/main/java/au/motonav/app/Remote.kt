@@ -8,6 +8,10 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 /** The five controls on a handlebar Bluetooth remote. The wheel reports up/down as two keys. */
 enum class RemoteInput { SCROLL_UP, SCROLL_DOWN, PUSH, BACK, NEXT }
 
+/** MotoDash forwards a remote press here when, in the mini-split, its strip overlay held key focus. */
+const val REMOTE_ACTION = "au.motonav.app.action.REMOTE"
+const val REMOTE_EXTRA_INPUT = "au.motonav.app.extra.REMOTE_INPUT"
+
 /**
  * Maps a handlebar remote's key codes to the five controls. These remotes present to Android as a
  * Bluetooth keyboard/media device, and the exact codes vary by model and mode, so the codes are

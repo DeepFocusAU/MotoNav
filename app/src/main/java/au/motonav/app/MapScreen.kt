@@ -835,7 +835,7 @@ fun MapScreen(
     fun remoteZoom(dz: Double, ms: Int = 250) {
         val lc = map?.locationComponent
         if (lc != null && lc.isLocationComponentActivated && lc.cameraMode != CameraMode.NONE) {
-            lc.zoomWhileTracking((map!!.cameraPosition.zoom + dz).coerceIn(3.0, 18.0), ms)
+            lc.zoomWhileTracking((map!!.cameraPosition.zoom + dz).coerceIn(3.0, 18.0), ms.toLong())
         } else {
             map?.animateCamera(CameraUpdateFactory.zoomBy(dz), ms)
         }

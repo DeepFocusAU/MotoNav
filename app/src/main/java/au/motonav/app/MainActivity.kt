@@ -60,6 +60,17 @@ class MainActivity : ComponentActivity() {
     private val dashNavReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = DashNav.resend(context)
     }
+    /**
+     * Handlebar remote forwarded from MotoDash: in the mini-split the dash's tacho strip overlay can hold
+     * key focus, so MotoDash catches the remote press there and forwards the mapped input to us to act on
+     * (zoom etc.), just as if MotoNav had received the key itself.
+     */
+    private val remoteReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val name = intent.getStringExtra(REMOTE_EXTRA_INPUT) ?: return
+            runCatching { RemoteInput.valueOf(name) }.getOrNull()?.let { RemoteBus.events.tryEmit(it) }
+        }
+    }
 
     /**
      * Handlebar remote: route hardware key events (from a BLE remote seen as a keyboard/media device)
@@ -110,6 +121,7 @@ class MainActivity : ComponentActivity() {
         LowPower.readBattery(ContextCompat.registerReceiver(this, batteryReceiver,
             IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED))
         ContextCompat.registerReceiver(this, dashNavReceiver, IntentFilter(DashNav.ACTION_REQUEST), ContextCompat.RECEIVER_EXPORTED)
+        ContextCompat.registerReceiver(this, remoteReceiver, IntentFilter(REMOTE_ACTION), ContextCompat.RECEIVER_EXPORTED)
         // Under the dash strip MotoNav is the bike's map: Back with nothing open stays on the map
         // instead of closing it. Added first, so the map's own Back handlers (tools, cards) win.
         onBackPressedDispatcher.addCallback(this, dashBack)
@@ -160,6 +172,7 @@ class MainActivity : ComponentActivity() {
         runCatching { unregisterReceiver(lowPowerReceiver) }
         runCatching { unregisterReceiver(batteryReceiver) }
         runCatching { unregisterReceiver(dashNavReceiver) }
+        runCatching { unregisterReceiver(remoteReceiver) }
         super.onDestroy()
     }
 
