@@ -831,12 +831,13 @@ fun MapScreen(
     }
 
     // Handlebar remote actions (shared by the on-screen buttons and the remote).
-    fun remoteZoom(dz: Double) {
+    // The wheel passes a short duration so rapid detents feel snappy, not queued; buttons use the default.
+    fun remoteZoom(dz: Double, ms: Int = 250) {
         val lc = map?.locationComponent
         if (lc != null && lc.isLocationComponentActivated && lc.cameraMode != CameraMode.NONE) {
-            lc.zoomWhileTracking((map!!.cameraPosition.zoom + dz).coerceIn(3.0, 18.0), 250)
+            lc.zoomWhileTracking((map!!.cameraPosition.zoom + dz).coerceIn(3.0, 18.0), ms)
         } else {
-            map?.animateCamera(CameraUpdateFactory.zoomBy(dz), 250)
+            map?.animateCamera(CameraUpdateFactory.zoomBy(dz), ms)
         }
     }
     fun recenterFollow() {
@@ -872,8 +873,8 @@ fun MapScreen(
     LaunchedEffect(Unit) {
         RemoteBus.events.collect { input ->
             when (input) {
-                RemoteInput.SCROLL_UP -> remoteZoom(1.0)
-                RemoteInput.SCROLL_DOWN -> remoteZoom(-1.0)
+                RemoteInput.SCROLL_UP -> remoteZoom(1.0, 120)
+                RemoteInput.SCROLL_DOWN -> remoteZoom(-1.0, 120)
                 RemoteInput.PUSH -> recenterFollow()
                 RemoteInput.BACK -> routeOverviewToggle()
                 RemoteInput.NEXT -> markWaypoint()
