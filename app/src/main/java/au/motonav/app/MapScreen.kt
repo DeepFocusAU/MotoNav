@@ -265,18 +265,37 @@ fun MapScreen(
         if (uris.isEmpty()) return
         var tracks = 0
         var wpts = 0
+        var overlaysAdded = 0
         val failed = mutableListOf<String>()
         val already = mutableListOf<LibraryItem>()
         var added = 0
         var last: GpxData? = null
+        var lastOverlay: GeoPdfMap? = null
         uris.forEach { uri ->
             val file = uri.lastPathSegment?.substringAfterLast('/') ?: "file"
-            runCatching { library.importUri(uri, items) }
-                .onSuccess { items = it; added++; val d = it.first().data; tracks += d.tracks.size; wpts += d.waypoints.size; last = d }
-                .onFailure { e ->
-                    if (e is AlreadyImported) { already += e.item; last = e.item.data }
-                    else failed += "$file (${e.message ?: "unreadable"})"
+            runCatching {
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Can't open that file")
+                if (Kml.looksLikeKml(bytes, file)) {
+                    // KML/KMZ: vector features join My tracks like a GPX; GroundOverlay images become map overlays.
+                    val res = Kml.parse(bytes)
+                    res.overlays.forEach { ov ->
+                        val (next, map) = GeoPdfStore.addImageOverlay(context, ov.name, ov.bitmap, ov.corners, geoPdfs)
+                        geoPdfs = next; overlaysAdded++; lastOverlay = map
+                    }
+                    if (res.data.tracks.isEmpty() && res.data.waypoints.isEmpty()) {
+                        if (res.overlays.isEmpty()) error("No tracks, waypoints or overlays in it")
+                    } else {
+                        items = library.addBytes(Kml.toGpx(res.data), file.removeSuffix(".kml").removeSuffix(".kmz"), items)
+                        added++; val d = items.first().data; tracks += d.tracks.size; wpts += d.waypoints.size; last = d
+                    }
+                } else {
+                    items = library.addBytes(bytes, file.removeSuffix(".gpx"), items)
+                    added++; val d = items.first().data; tracks += d.tracks.size; wpts += d.waypoints.size; last = d
                 }
+            }.onFailure { e ->
+                if (e is AlreadyImported) { already += e.item; last = e.item.data }
+                else failed += "$file (${e.message ?: "unreadable"})"
+            }
         }
         // Anything already saved is shown again, in case it was hidden.
         already.forEach { if (!it.visible) items = library.setVisible(items, it.id, true) }
@@ -284,13 +303,16 @@ fun MapScreen(
         simRunning = false
         place = null
         showLibrary = false  // back to the map, where the result and the message show
+        showSettings = false
         // One file: zoom to it. Several: zoom to everything that was added.
         zoomTarget = if (uris.size == 1) last else (items.take(added) + already).let { l ->
             GpxData("", l.flatMap { it.data.tracks }, l.flatMap { it.data.waypoints })
         }.takeIf { it.tracks.isNotEmpty() || it.waypoints.isNotEmpty() }
+        if (zoomTarget == null && lastOverlay != null) geoPdfZoom = geoPdfBounds(listOfNotNull(lastOverlay))
         fun n(c: Int, w: String) = "$c $w${if (c == 1) "" else "s"}"
         val msg = listOfNotNull(
             if (added > 0) "Added ${n(tracks, "track")} and ${n(wpts, "waypoint")} to My tracks" else null,
+            if (overlaysAdded > 0) "Added ${n(overlaysAdded, "map overlay")}" else null,
             if (already.isNotEmpty()) "Already in My tracks: ${already.joinToString { it.name }}" else null,
             if (failed.isNotEmpty()) "Couldn't import ${failed.joinToString()}" else null,
         ).joinToString(". ")
@@ -304,7 +326,7 @@ fun MapScreen(
     val openGpx = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         importGpx(uris)
     }
-    val gpxTypes = arrayOf("application/gpx+xml", "application/gpx", "application/octet-stream", "text/xml", "application/xml", "*/*")
+    val gpxTypes = arrayOf("application/gpx+xml", "application/gpx", "application/vnd.google-earth.kml+xml", "application/vnd.google-earth.kmz", "application/octet-stream", "text/xml", "application/xml", "*/*")
 
     fun importGeoPdf(uris: List<Uri>) {
         if (uris.isEmpty()) return

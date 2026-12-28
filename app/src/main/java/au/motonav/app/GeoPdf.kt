@@ -77,6 +77,18 @@ object GeoPdfStore {
         index(ctx).writeText(arr.toString())
     }
 
+    /** Adds an overlay from an already-decoded image and its four ground corners (TL, TR, BR, BL):
+     *  used for KML/KMZ GroundOverlays, which are stored and shown exactly like a GeoPDF. */
+    fun addImageOverlay(ctx: Context, name: String, bmp: android.graphics.Bitmap, corners: List<LatLng>, maps: List<GeoPdfMap>): Pair<List<GeoPdfMap>, GeoPdfMap> {
+        val id = UUID.randomUUID().toString().take(8)
+        val png = File(dir(ctx), "$id.png")
+        png.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        val map = GeoPdfMap(id, name, png.absolutePath, corners[0], corners[1], corners[2], corners[3])
+        val next = maps + map
+        save(ctx, next)
+        return next to map
+    }
+
     fun setVisible(ctx: Context, maps: List<GeoPdfMap>, id: String, visible: Boolean): List<GeoPdfMap> =
         maps.map { if (it.id == id) it.copy(visible = visible) else it }.also { save(ctx, it) }
 

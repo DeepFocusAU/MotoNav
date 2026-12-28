@@ -169,7 +169,7 @@ fun LibraryPage(
         actions = {
             if (items.isNotEmpty()) TextButton(onClick = { clearingAll = true }) { Text("Clear all") }
             // Icon only, so the title fits on one line at 320 dp.
-            IconButton(onClick = onImport) { Icon(Icons.Rounded.Add, contentDescription = "Import GPX") }
+            IconButton(onClick = onImport) { Icon(Icons.Rounded.Add, contentDescription = "Import GPX or KML") }
         },
     ) {
         Column {
@@ -246,7 +246,7 @@ fun LibraryPage(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Text(if (isRoutes) "No saved routes yet" else "No tracks yet", style = MaterialTheme.typography.titleMedium)
-                            if (!isRoutes) Button(onClick = onImport) { Text("Import GPX from phone") }
+                            if (!isRoutes) Button(onClick = onImport) { Text("Import GPX or KML") }
                         }
                     }
                     LazyColumn {
@@ -611,7 +611,7 @@ fun SettingsPage(
                 Modifier.fillMaxWidth().clickable(onClick = onImport).padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Import GPX from phone", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Text("Import GPX or KML file", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                 Icon(Icons.Rounded.Add, contentDescription = null)
             }
 
