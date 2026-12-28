@@ -14,7 +14,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 69
-        versionName = "0.21.0-dev"
+        versionName = "0.21.0"
         // Phones only: 64-bit ARM. Dropping x86/32-bit native libraries cuts the APK size a lot.
         ndk { abiFilters += listOf("arm64-v8a") }
     }
