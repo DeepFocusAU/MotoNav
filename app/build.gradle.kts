@@ -13,8 +13,8 @@ android {
         // Galaxy Note 10 ships Android 9 (API 28) and updates to Android 12 (API 31).
         minSdk = 26
         targetSdk = 35
-        versionCode = 66
-        versionName = "0.19.1-dev"
+        versionCode = 67
+        versionName = "0.20.0-dev"
         // Phones only: 64-bit ARM. Dropping x86/32-bit native libraries cuts the APK size a lot.
         ndk { abiFilters += listOf("arm64-v8a") }
     }
@@ -94,6 +94,9 @@ dependencies {
 
     implementation("org.maplibre.gl:android-sdk:11.8.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // GeoPDF import: read the geospatial metadata (VP/Measure/GEO) from georeferenced PDFs.
+    // The page raster is rendered with Android's built-in PdfRenderer; PdfBox is only for the geo dict.
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     implementation("io.github.rallista:valhalla-mobile:0.6.6")
     implementation("io.github.rallista:valhalla-models:0.6.0")
     implementation("io.github.rallista:valhalla-models-config:0.6.0")

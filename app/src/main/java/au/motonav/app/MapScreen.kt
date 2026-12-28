@@ -84,6 +84,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.rememberCoroutineScope
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.geojson.Point
@@ -137,6 +138,8 @@ data class PlaceInfo(val name: String, val desc: String, val lat: Double, val lo
 fun MapScreen(
     incomingGpx: Uri? = null,
     onIncomingHandled: () -> Unit = {},
+    incomingGeoPdf: Uri? = null,
+    onIncomingGeoPdfHandled: () -> Unit = {},
     /** Under the MotoDash strip: false = strip showing, true = hidden by the rider, null = no hideable strip. */
     dashStrip: Boolean? = null,
     onDashStrip: (visible: Boolean) -> Unit = {},
@@ -151,6 +154,8 @@ fun MapScreen(
     var items by remember { mutableStateOf(library.load()) }
     val gpx = remember(items) { items.visibleGpx() }
     var showLibrary by remember { mutableStateOf(false) }
+    var geoPdfs by remember { mutableStateOf(GeoPdfStore.load(context)) }
+    var geoPdfZoom by remember { mutableStateOf<org.maplibre.android.geometry.LatLngBounds?>(null) }
     var zoomTarget by remember { mutableStateOf<GpxData?>(null) }
     var lastZoomToMs by remember { mutableStateOf(0L) }  // when the map last flew to a track or route
     var lastZoomData by remember { mutableStateOf<GpxData?>(null) }
@@ -301,12 +306,54 @@ fun MapScreen(
     }
     val gpxTypes = arrayOf("application/gpx+xml", "application/gpx", "application/octet-stream", "text/xml", "application/xml", "*/*")
 
+    fun importGeoPdf(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        notify(if (uris.size == 1) "Reading GeoPDF…" else "Reading ${uris.size} GeoPDFs…")
+        scope.launch {
+            var added = 0
+            val failed = mutableListOf<String>()
+            var last: GeoPdfMap? = null
+            var current = geoPdfs
+            // Parsing and rendering a map sheet is heavy: do it off the main thread.
+            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                uris.forEach { uri ->
+                    val file = uri.lastPathSegment?.substringAfterLast('/') ?: "file"
+                    runCatching { GeoPdfStore.import(context, uri, current) }
+                        .onSuccess { (next, map) -> current = next; added++; last = map }
+                        .onFailure { e ->
+                            failed += if (e is NotGeoreferenced) "$file (not a georeferenced PDF)"
+                            else "$file (${e.message ?: "unreadable"})"
+                        }
+                }
+            }
+            geoPdfs = current
+            if (added > 0) {
+                showSettings = false  // back to the map to see the overlay
+                geoPdfZoom = geoPdfBounds(listOfNotNull(last))
+            }
+            val msg = listOfNotNull(
+                if (added > 0) "Added $added map${if (added == 1) "" else "s"} to the map" else null,
+                if (failed.isNotEmpty()) "Couldn't import ${failed.joinToString()}" else null,
+            ).joinToString(". ")
+            if (msg.isNotEmpty()) notify(msg)
+        }
+    }
+    fun importGeoPdf(uri: Uri) = importGeoPdf(listOf(uri))
+
+    val openGeoPdf = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        importGeoPdf(uris)
+    }
+    val geoPdfTypes = arrayOf("application/pdf")
+
     fun say(text: String, id: String) {
         if (audioOn && navMode) tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
     }
 
     LaunchedEffect(incomingGpx) {
         incomingGpx?.let { importGpx(it); onIncomingHandled() }
+    }
+    LaunchedEffect(incomingGeoPdf) {
+        incomingGeoPdf?.let { importGeoPdf(it); onIncomingGeoPdfHandled() }
     }
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
@@ -476,6 +523,22 @@ fun MapScreen(
     LaunchedEffect(style, gpx) {
         val s = style ?: return@LaunchedEffect
         s.showGpx(gpx ?: GpxData("", emptyList(), emptyList()))
+    }
+
+    // Draw imported GeoPDFs, under the GPX/route/puck, re-applied on every style load.
+    LaunchedEffect(style, geoPdfs) {
+        val s = style ?: return@LaunchedEffect
+        s.showGeoPdfs(geoPdfs.filter { it.visible })
+    }
+    // Fly to a freshly imported GeoPDF.
+    LaunchedEffect(map, style, geoPdfZoom) {
+        val m = map ?: return@LaunchedEffect
+        val b = geoPdfZoom ?: return@LaunchedEffect
+        if (style != null) {
+            if (m.locationComponent.isLocationComponentActivated) m.locationComponent.cameraMode = CameraMode.NONE
+            runCatching { m.animateCamera(CameraUpdateFactory.newLatLngBounds(b, 80)) }
+            geoPdfZoom = null
+        }
     }
     LaunchedEffect(map, style, zoomTarget) {
         val m = map ?: return@LaunchedEffect
@@ -2094,6 +2157,10 @@ fun MapScreen(
                 onOffline = { showOffline = true },
                 onDownloadArea = { showSettings = false; pickingArea = true },
                 onImport = { openGpx.launch(gpxTypes) },
+                geoPdfs = geoPdfs,
+                onImportGeoPdf = { openGeoPdf.launch(geoPdfTypes) },
+                onGeoPdfVisible = { id, vis -> geoPdfs = GeoPdfStore.setVisible(context, geoPdfs, id, vis) },
+                onGeoPdfDelete = { id -> geoPdfs = GeoPdfStore.remove(context, geoPdfs, id) },
                 trackerOn = trackerOn,
                 trackerUrl = trackerUrl,
                 onTracker = { on, u ->

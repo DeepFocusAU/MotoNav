@@ -424,6 +424,10 @@ fun SettingsPage(
     onOffline: () -> Unit,
     onDownloadArea: () -> Unit,
     onImport: () -> Unit,
+    geoPdfs: List<GeoPdfMap> = emptyList(),
+    onImportGeoPdf: () -> Unit = {},
+    onGeoPdfVisible: (String, Boolean) -> Unit = { _, _ -> },
+    onGeoPdfDelete: (String) -> Unit = {},
     trackerOn: Boolean = false,
     trackerUrl: String = "",
     onTracker: (Boolean, String) -> Unit = { _, _ -> },
@@ -450,6 +454,41 @@ fun SettingsPage(
                     }
                 }
             }
+
+            Section("Imported maps (GeoPDF)")
+            geoPdfs.forEach { m ->
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(m.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { onGeoPdfVisible(m.id, !m.visible) }) {
+                        Icon(
+                            if (m.visible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                            contentDescription = if (m.visible) "Shown on map. Tap to hide" else "Hidden. Tap to show on map",
+                        )
+                    }
+                    IconButton(onClick = { onGeoPdfDelete(m.id) }) {
+                        Icon(Icons.Rounded.Delete, contentDescription = "Remove ${m.name}")
+                    }
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().clickable(onClick = onImportGeoPdf).padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null)
+                Text(
+                    "Import GeoPDF from phone",
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f).padding(start = 12.dp),
+                )
+            }
+            Text(
+                "Georeferenced PDF map sheets (e.g. NSW topo). Shown as an overlay on the map, kept for offline use.",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
 
             Section("Navigation")
             Row(

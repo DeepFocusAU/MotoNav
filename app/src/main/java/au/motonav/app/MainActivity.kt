@@ -31,6 +31,8 @@ import org.maplibre.android.MapLibre
 class MainActivity : ComponentActivity() {
     /** A GPX file handed to us by another app ("Open with" / "Share"). */
     private val incomingGpx = mutableStateOf<Uri?>(null)
+    /** A GeoPDF handed to us by another app ("Open with" / "Share"). */
+    private val incomingGeoPdf = mutableStateOf<Uri?>(null)
 
     /** Height in px of the MotoDash's tacho strip over the bottom of the screen (0 = none). */
     private val dashStripPx = mutableIntStateOf(0)
@@ -108,7 +110,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(
             statusBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
-        incomingGpx.value = intent.gpxUri()
+        intent.incomingUri()?.let { (uri, isPdf) -> if (isPdf) incomingGeoPdf.value = uri else incomingGpx.value = uri }
         inPopup.value = isInMultiWindowMode
         // Reopened from Recents (or recreated), the intent is the old one from the dash: its strip
         // may be long gone. Start full screen; the query in onResume brings the strip back if it is up.
@@ -139,6 +141,8 @@ class MainActivity : ComponentActivity() {
                     MapScreen(
                         incomingGpx = incomingGpx.value,
                         onIncomingHandled = { incomingGpx.value = null },
+                        incomingGeoPdf = incomingGeoPdf.value,
+                        onIncomingGeoPdfHandled = { incomingGeoPdf.value = null },
                         dashStrip = if (underStrip && dashCanHide.value) dashHidden.value else null,
                         onDashStrip = { visible -> askDashStrip(visible) },
                     )
@@ -149,7 +153,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.gpxUri()?.let { incomingGpx.value = it }
+        intent.incomingUri()?.let { (uri, isPdf) -> if (isPdf) incomingGeoPdf.value = uri else incomingGpx.value = uri }
         readDashStrip(intent)
         LowPower.readDash(intent)
     }
@@ -232,10 +236,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** A file handed to us by another app, and whether it's a GeoPDF (vs a GPX). */
     @Suppress("DEPRECATION")
-    private fun Intent.gpxUri(): Uri? = when (action) {
-        Intent.ACTION_VIEW -> data
-        Intent.ACTION_SEND -> getParcelableExtra(Intent.EXTRA_STREAM)
-        else -> null
+    private fun Intent.incomingUri(): Pair<Uri, Boolean>? {
+        val uri = when (action) {
+            Intent.ACTION_VIEW -> data
+            Intent.ACTION_SEND -> getParcelableExtra(Intent.EXTRA_STREAM)
+            else -> null
+        } ?: return null
+        val isPdf = type == "application/pdf" ||
+            runCatching { contentResolver.getType(uri) }.getOrNull() == "application/pdf" ||
+            (uri.lastPathSegment ?: "").endsWith(".pdf", ignoreCase = true)
+        return uri to isPdf
     }
 }
