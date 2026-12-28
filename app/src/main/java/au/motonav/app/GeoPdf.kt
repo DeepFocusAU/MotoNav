@@ -229,7 +229,7 @@ object GeoPdfStore {
         val scale = (MAX_PX / max(wPt, hPt)).toFloat()
         val full = Bitmap.createBitmap((wPt * scale).toInt(), (hPt * scale).toInt(), Bitmap.Config.ARGB_8888)
         full.eraseColor(Color.WHITE)  // PDFs have a transparent background
-        page.render(full, null, Matrix().apply { setScale(scale, scale) }, PdfRenderer.RENDER_MODE_FOR_DISPLAY)
+        page.render(full, null, Matrix().apply { setScale(scale, scale) }, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
         page.close()
         renderer.close()
         pfd.close()
